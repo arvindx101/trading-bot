@@ -169,33 +169,24 @@ def _ask_claude_batch(
     )
 
     user_msg = (
-        f"Decisions needed for {len(batch)} stock(s):\n\n"
+        f"Decisions for {len(batch)} stock(s):\n\n"
         f"{stock_blocks}\n\n"
-        "Rules: BUY only if no open position and signal clear. "
-        "CLOSE if open position and thesis broken. HOLD otherwise.\n\n"
-        "Respond in JSON keyed by symbol:\n"
-        '{\n  "<SYMBOL>": {\n'
-        '    "action": "<BUY|HOLD|CLOSE>",\n'
-        '    "confidence": <0-100>,\n'
-        '    "reasoning": "<1 sentence>",\n'
-        '    "stop_loss_pct": <number>,\n'
-        '    "take_profit_pct": <number>,\n'
-        '    "indicator_signals": {"VWAP":"<correct|incorrect|neutral>",'
-        '"RSI":"<correct|incorrect|neutral>","MACD":"<correct|incorrect|neutral>",'
-        '"BB":"<correct|incorrect|neutral>","EMA":"<correct|incorrect|neutral>",'
-        '"Volume":"<correct|incorrect|neutral>"}\n'
-        "  }\n}"
+        "BUY=no position+clear signal. CLOSE=thesis broken. HOLD=otherwise.\n"
+        "Output JSON only, keyed by symbol:\n"
+        '{"<SYM>":{"action":"<BUY|HOLD|CLOSE>","confidence":<0-100>,'
+        '"reasoning":"<≤10 words>","stop_loss_pct":<n>,"take_profit_pct":<n>,'
+        '"indicator_signals":{"VWAP":"<C|I|N>","RSI":"<C|I|N>","MACD":"<C|I|N>",'
+        '"BB":"<C|I|N>","EMA":"<C|I|N>","Volume":"<C|I|N>"}}}'
+        "\nC=correct I=incorrect N=neutral"
     )
 
     system_blocks = [
         {
             "type": "text",
             "text": (
-                "You are an expert intraday day trader making final buy/sell decisions.\n"
-                "You receive technical indicators, news sentiment, and a strategy memory.\n"
-                "You may OVERRIDE technical signals when news sentiment strongly contradicts them.\n"
-                "Prioritise capital preservation. Never hold overnight.\n"
-                f"Current indicator weights: {json.dumps(weights)}"
+                "Intraday trader. Output JSON only — no prose outside the JSON.\n"
+                "Override technicals when sentiment strongly contradicts. Capital preservation first.\n"
+                f"Indicator weights: {json.dumps(weights)}"
             ),
             "cache_control": {"type": "ephemeral"},
         }
@@ -212,7 +203,7 @@ def _ask_claude_batch(
     try:
         response = ai.messages.create(
             model=config.CLAUDE_MODEL,
-            max_tokens=300 * len(batch),
+            max_tokens=150 * len(batch),
             system=system_blocks,
             messages=[{"role": "user", "content": user_msg}],
         )

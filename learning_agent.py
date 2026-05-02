@@ -66,30 +66,17 @@ def run_learning_agent():
     # ── Step 1: Performance + regime analysis ────────────────────────────────
     analysis_response = ai.messages.create(
         model=config.CLAUDE_MODEL,
-        max_tokens=3500,
+        max_tokens=1200,
         system=[
             {
                 "type": "text",
                 "text": (
-                    "You are a quantitative trading analyst reviewing today's closed trades.\n"
-                    "Your job is two-fold:\n"
-                    "1. Analyse which indicators were reliable and suggest weight adjustments.\n"
-                    "2. Evaluate whether the trading parameters (entry window, RSI thresholds,\n"
-                    "   VWAP slope filter, position size) should be tuned based on today's regime.\n\n"
-                    "Weight adjustment rules:\n"
-                    "- Max ±5 per indicator per day\n"
-                    "- Adjustments must keep total weights summing to 100\n"
-                    "- Only adjust based on evidence from today's trades\n\n"
-                    "Trading params adjustment rules:\n"
-                    "- entry_start_hour: 9–11 (integer)\n"
-                    "- entry_end_hour: 13–15 (integer)\n"
-                    "- rsi_buy_max: 30–50 (normal regime)\n"
-                    "- rsi_buy_max_high_vol: 25–40 (high vol regime)\n"
-                    "- vwap_slope_min: -1.0 to 0.0 (negative = more permissive)\n"
-                    "- high_vol_position_mult: 0.25–0.75\n"
-                    "- Only suggest param changes if you have strong evidence from today.\n"
-                    "  If uncertain, keep the current value.\n\n"
-                    "Respond in strict JSON."
+                    "Quant analyst reviewing closed trades. Output JSON only — no text outside JSON.\n"
+                    "Weight rules: max ±5/indicator/day, total must sum to 100.\n"
+                    "Param rules: entry_start_hour 9-11, entry_end_hour 13-15, "
+                    "rsi_buy_max 30-80, rsi_buy_max_high_vol 25-65, "
+                    "vwap_slope_min -1.0 to 0.0, high_vol_position_mult 0.25-0.75.\n"
+                    "Only change params with strong evidence; else keep current value."
                 ),
                 "cache_control": {"type": "ephemeral"},
             }
@@ -98,40 +85,21 @@ def run_learning_agent():
             {
                 "role": "user",
                 "content": (
-                    f"Date: {today}\n"
-                    f"VIX regime today: {json.dumps(regime_info, indent=2)}\n\n"
-                    f"Closed trades:\n{json.dumps(closed_trades, indent=2)}\n\n"
-                    f"Current indicator weights:\n{json.dumps(current_weights, indent=2)}\n\n"
-                    f"Current trading params:\n{json.dumps(current_params, indent=2)}\n\n"
+                    f"Date:{today} Regime:{json.dumps(regime_info)}\n"
+                    f"Trades:{json.dumps(closed_trades)}\n"
+                    f"Weights:{json.dumps(current_weights)}\n"
+                    f"Params:{json.dumps(current_params)}\n\n"
                     "Return JSON:\n"
-                    "{\n"
-                    '  "total_trades": <int>,\n'
-                    '  "winning_trades": <int>,\n'
-                    '  "losing_trades": <int>,\n'
-                    '  "total_pnl_dollar": <float>,\n'
-                    '  "win_rate_pct": <float>,\n'
-                    '  "market_conditions": "<trending|ranging|high_vol|low_vol|mixed>",\n'
-                    '  "regime_impact": "<how did the VIX regime affect performance today>",\n'
-                    '  "indicator_performance": {\n'
-                    '    "<indicator_name>": {\n'
-                    '      "accuracy_pct": <0-100>,\n'
-                    '      "weight_adjustment": <-5 to 5>,\n'
-                    '      "notes": "<one sentence>"\n'
-                    '    }\n'
-                    "  },\n"
-                    '  "suggested_params": {\n'
-                    '    "entry_start_hour": <int>,\n'
-                    '    "entry_end_hour": <int>,\n'
-                    '    "rsi_buy_max": <int>,\n'
-                    '    "rsi_buy_max_high_vol": <int>,\n'
-                    '    "vwap_slope_min": <float>,\n'
-                    '    "high_vol_position_mult": <float>,\n'
-                    '    "stop_loss_pct": <float>,\n'
-                    '    "take_profit_pct": <float>\n'
-                    "  },\n"
-                    '  "strategy_learnings": ["<lesson1>", "..."],\n'
-                    '  "per_stock_notes": {"<SYMBOL>": "<observation>"}\n'
-                    "}"
+                    '{"total_trades":<int>,"winning_trades":<int>,"losing_trades":<int>,'
+                    '"total_pnl_dollar":<float>,"win_rate_pct":<float>,'
+                    '"market_conditions":"<trending|ranging|high_vol|low_vol|mixed>",'
+                    '"regime_impact":"<≤8 words>",'
+                    '"indicator_performance":{"<name>":{"accuracy_pct":<0-100>,"weight_adjustment":<-5to5>,"notes":"<≤8 words>"}},'
+                    '"suggested_params":{"entry_start_hour":<int>,"entry_end_hour":<int>,"rsi_buy_max":<int>,'
+                    '"rsi_buy_max_high_vol":<int>,"vwap_slope_min":<float>,"high_vol_position_mult":<float>,'
+                    '"stop_loss_pct":<float>,"take_profit_pct":<float>},'
+                    '"strategy_learnings":["<≤10 words each, max 5 items>"],'
+                    '"per_stock_notes":{"<SYM>":"<≤8 words>"}}'
                 ),
             }
         ],
@@ -234,23 +202,21 @@ def run_learning_agent():
 
     memory_response = ai.messages.create(
         model=config.CLAUDE_MODEL,
-        max_tokens=1500,
+        max_tokens=1000,
         system=[
             {
                 "type": "text",
                 "text": (
-                    "You maintain a living trading strategy memory document.\n"
-                    "Update it with today's learnings. Keep it concise, data-backed, and actionable.\n"
-                    "Target length: under 1000 words. Summarise older entries if needed.\n\n"
-                    "Required sections:\n"
+                    "Rewrite the trading strategy memory document incorporating today's learnings.\n"
+                    "Rules: bullet points only — no prose paragraphs. Numbers and conditions, not opinions.\n"
+                    "Under 800 words. Remove stale/contradicted entries. Preserve hard rules.\n\n"
+                    "Sections (keep all):\n"
                     "## General Rules\n"
-                    "## Market Regime Playbook (NORMAL / HIGH_VOL / CRISIS)\n"
-                    "## Entry Filter Rules (time-of-day, RSI, VWAP slope)\n"
-                    "## Per-Stock Notes\n"
-                    "## Weight Rationale\n"
-                    "## Recent Lessons (last 5 trading days)\n\n"
-                    "Preserve valuable prior learnings. Remove stale or contradicted entries. "
-                    "Use numbers and conditions, not vague prose."
+                    "## Market Regime Playbook\n"
+                    "## Entry Filter Rules\n"
+                    "## Momentum Playbook\n"
+                    "## Indicator Weights\n"
+                    "## Per-Stock Notes"
                 ),
                 "cache_control": {"type": "ephemeral"},
             }
@@ -259,12 +225,11 @@ def run_learning_agent():
             {
                 "role": "user",
                 "content": (
-                    f"Today's analysis ({today}):\n{json.dumps(analysis, indent=2)}\n\n"
-                    f"Updated weights:\n{json.dumps(new_weights, indent=2)}\n\n"
-                    f"Updated params:\n{json.dumps(new_params, indent=2)}\n\n"
-                    f"VIX regime: {json.dumps(regime_info)}\n\n"
-                    f"Current memory:\n{current_memory or 'No prior memory.'}\n\n"
-                    "Write the complete updated strategy_memory.md. Keep it under 1000 words."
+                    f"Analysis:{json.dumps(analysis)}\n"
+                    f"Weights:{json.dumps(new_weights)}\n"
+                    f"Params:{json.dumps(new_params)}\n"
+                    f"Regime:{json.dumps(regime_info)}\n"
+                    f"Current memory:\n{current_memory or 'None.'}"
                 ),
             }
         ],

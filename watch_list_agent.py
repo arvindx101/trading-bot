@@ -72,18 +72,14 @@ def run_watch_list_agent() -> list[str]:
     ai = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
     response = ai.messages.create(
         model=config.CLAUDE_MODEL,
-        max_tokens=1024,
+        max_tokens=150,
         system=[
             {
                 "type": "text",
                 "text": (
-                    "You are an expert day trader selecting the best stocks to trade today.\n\n"
-                    "Select 10–15 stocks from the list provided. Prefer:\n"
-                    "- vol_spike > 1.5 (strong relative volume)\n"
-                    "- atr_pct > 1.5% (meaningful intraday range)\n"
-                    "- Notable gap % (catalyst signal)\n\n"
-                    "Return ONLY a JSON array of ticker symbols. No explanation.\n"
-                    "Example: [\"AAPL\", \"TSLA\", \"NVDA\"]"
+                    "Select 10–15 stocks for intraday trading. Prefer vol_spike>1.5, atr_pct>1.5%, notable gap_pct.\n"
+                    "Output a JSON array of ticker symbols only. No other text.\n"
+                    "Example: [\"AAPL\",\"TSLA\"]"
                 ),
                 "cache_control": {"type": "ephemeral"},
             },
@@ -91,7 +87,7 @@ def run_watch_list_agent() -> list[str]:
                 [
                     {
                         "type": "text",
-                        "text": f"Strategy memory from prior sessions:\n{strategy_memory}",
+                        "text": f"Strategy memory:\n{strategy_memory}",
                         "cache_control": {"type": "ephemeral"},
                     }
                 ]
@@ -102,7 +98,7 @@ def run_watch_list_agent() -> list[str]:
         messages=[
             {
                 "role": "user",
-                "content": f"Stock metrics:\n{json.dumps(scored, indent=2)}\n\nPick the best 10–15 for today.",
+                "content": f"Stocks:\n{json.dumps(scored)}\n\nPick 10–15.",
             }
         ],
     )

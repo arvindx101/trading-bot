@@ -262,31 +262,23 @@ def _analyze_stock(
 
     response = ai.messages.create(
         model=config.CLAUDE_MODEL,
-        max_tokens=800,
+        max_tokens=350,
         system=cached_system,
         messages=[
             {
                 "role": "user",
                 "content": (
                     f"Symbol: {symbol}\n\n"
-                    f"=== STOCK NEWS ===\n{news_block}\n\n"
+                    f"=== NEWS ===\n{news_block}\n\n"
                     f"=== STOCKTWITS ===\n{st_block}\n\n"
                     f"=== REDDIT ===\n{reddit_block}\n\n"
                     f"=== X ===\n{x_block}\n\n"
-                    "Respond with:\n"
-                    "{\n"
-                    '  "news_sentiment_score": <-100 to 100>,\n'
-                    '  "news_sentiment_label": "<BULLISH|BEARISH|NEUTRAL>",\n'
-                    '  "social_sentiment_score": <-100 to 100>,\n'
-                    '  "social_sentiment_label": "<BULLISH|BEARISH|NEUTRAL>",\n'
-                    '  "combined_sentiment_score": <-100 to 100, weighted blend>,\n'
-                    '  "combined_sentiment_label": "<BULLISH|BEARISH|NEUTRAL>",\n'
-                    '  "key_catalyst": "<main driver or null>",\n'
-                    '  "risk_flag": "<major risk or null>",\n'
-                    '  "divergence_alert": "<short squeeze or divergence if present, else null>",\n'
-                    '  "summary": "<2-sentence combined summary>",\n'
-                    '  "strategy": "<2-3 bullet points on intraday strategy>"\n'
-                    "}"
+                    "Return JSON:\n"
+                    '{"news_sentiment_score":<int>,"news_sentiment_label":"<BULLISH|BEARISH|NEUTRAL>",'
+                    '"social_sentiment_score":<int>,"social_sentiment_label":"<BULLISH|BEARISH|NEUTRAL>",'
+                    '"combined_sentiment_score":<int>,"combined_sentiment_label":"<BULLISH|BEARISH|NEUTRAL>",'
+                    '"key_catalyst":"<≤8 words or null>","risk_flag":"<≤8 words or null>",'
+                    '"divergence_alert":"<≤12 words or null>","summary":"<≤15 words>"}'
                 ),
             }
         ],
@@ -311,7 +303,6 @@ def _analyze_stock(
         "risk_flag": None,
         "divergence_alert": None,
         "summary": "Parse error.",
-        "strategy": "No strategy data.",
     }
 
 
@@ -341,15 +332,9 @@ def run_research_agent(watch_list: list[str]) -> dict:
         {
             "type": "text",
             "text": (
-                "You are a financial analyst combining institutional news with retail social media "
-                "sentiment to generate intraday trading intelligence.\n\n"
-                "Source weighting:\n"
-                "- News: highest weight, institutional perspective\n"
-                "- StockTwits: bullish/bearish tags from active traders — strong intraday signal\n"
-                "- Reddit WSB/stocks: noisy — weight by post score\n"
-                "- X: real-time but mixed quality — weight by engagement\n\n"
-                "Flag divergence (news bearish + social very bullish) as a potential squeeze setup.\n"
-                "Be concise and data-driven. Respond in strict JSON.\n\n"
+                "Financial analyst scoring intraday sentiment. Source priority: News > StockTwits > Reddit > X.\n"
+                "Flag divergence (news bearish + social very bullish) as squeeze setup.\n"
+                "Output JSON only. No text outside the JSON object.\n\n"
                 f"=== TODAY'S MARKET CONTEXT ===\n{market_context_block}"
             ),
             "cache_control": {"type": "ephemeral"},
@@ -377,7 +362,6 @@ def run_research_agent(watch_list: list[str]) -> dict:
                 "combined_sentiment_score": 0, "combined_sentiment_label": "NEUTRAL",
                 "key_catalyst": None, "risk_flag": "Research error",
                 "divergence_alert": None, "summary": "Research unavailable.",
-                "strategy": "No data — trade cautiously.",
             }
             stocktwits  = {}
             reddit_data = {}
@@ -398,7 +382,6 @@ def run_research_agent(watch_list: list[str]) -> dict:
             "risk_flag":               analysis.get("risk_flag"),
             "divergence_alert":        analysis.get("divergence_alert"),
             "summary":                 analysis.get("summary", ""),
-            "strategy":                analysis.get("strategy", ""),
             # Raw social stats
             "stocktwits_message_count": stocktwits.get("message_count", 0),
             "stocktwits_bullish_pct":   stocktwits.get("bullish_pct"),
