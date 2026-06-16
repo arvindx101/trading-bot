@@ -11,7 +11,7 @@ import anthropic
 from trading_bot import config
 from trading_bot.core.alpaca_client import AlpacaClient
 from trading_bot.core.indicator_engine import IndicatorValues, compute_indicators
-from trading_bot.market.vix_regime import load_vix_regime, load_trading_params
+from trading_bot.market.vix_regime import load_trading_params, load_vix_regime
 
 logger = logging.getLogger(__name__)
 ET = ZoneInfo("America/New_York")
@@ -77,6 +77,44 @@ def append_trade(entry: dict):
     journal = _load_json(config.TRADE_JOURNAL_FILE, [])
     journal.append(entry)
     _save_json(config.TRADE_JOURNAL_FILE, journal)
+
+
+def build_close_record(
+    symbol: str,
+    pos: dict,
+    exit_price: float,
+    close_reason: str,
+    timestamp: str,
+    iv: "IndicatorValues | None" = None,
+) -> dict:
+    """Build a CLOSE journal entry from a stored open-position dict.
+
+    P&L is derived from pos['entry_price'] and exit_price. `iv` (only available
+    on the per-cycle close path) captures exit-time indicator state. Shared by
+    every close path so the journal schema stays consistent.
+    """
+    entry_price = pos["entry_price"]
+    qty = pos["qty"]
+    pnl_pct = (exit_price - entry_price) / entry_price * 100
+    pnl_dollar = (exit_price - entry_price) * qty
+    return {
+        "type": "CLOSE",
+        "symbol": symbol,
+        "timestamp": timestamp,
+        "exit_price": round(exit_price, 4),
+        "entry_price": round(entry_price, 4),
+        "qty": qty,
+        "pnl_pct": round(pnl_pct, 2),
+        "pnl_dollar": round(pnl_dollar, 2),
+        "close_reason": close_reason,
+        "entry_composite_score": pos.get("entry_composite_score"),
+        "exit_composite_score": iv.composite_score if iv else None,
+        "exit_indicators": asdict(iv) if iv else {},
+        "entry_indicators": pos.get("entry_indicators", {}),
+        "entry_sentiment_score": pos.get("entry_sentiment_score"),
+        "claude_reasoning": pos.get("claude_reasoning", ""),
+        "indicator_signals_at_entry": pos.get("indicator_signals", {}),
+    }
 
 
 # ── Position sizing ──────────────────────────────────────────────────────────
@@ -260,32 +298,16 @@ def _close_position(
     # API call and journaling are outside the lock to avoid blocking other threads.
     alpaca.close_position(symbol)
 
-    entry_price = pos["entry_price"]
-    qty = pos["qty"]
-    pnl_pct = (current_price - entry_price) / entry_price * 100
-    pnl_dollar = (current_price - entry_price) * qty
-
-    append_trade({
-        "type": "CLOSE",
-        "symbol": symbol,
-        "timestamp": datetime.now(ET).isoformat(),
-        "exit_price": round(current_price, 4),
-        "entry_price": round(entry_price, 4),
-        "qty": qty,
-        "pnl_pct": round(pnl_pct, 2),
-        "pnl_dollar": round(pnl_dollar, 2),
-        "close_reason": reason,
-        "entry_composite_score": pos.get("entry_composite_score"),
-        "exit_composite_score": iv.composite_score if iv else None,
-        "exit_indicators": asdict(iv) if iv else {},
-        "entry_indicators": pos.get("entry_indicators", {}),
-        "entry_sentiment_score": pos.get("entry_sentiment_score"),
-        "claude_reasoning": pos.get("claude_reasoning", ""),
-        "indicator_signals_at_entry": pos.get("indicator_signals", {}),
-    })
+    record = build_close_record(
+        symbol, pos, current_price, reason, datetime.now(ET).isoformat(), iv=iv
+    )
+    append_trade(record)
 
     record_daily_closed(symbol)
-    logger.info(f"CLOSE {symbol}: P&L={pnl_pct:+.2f}% (${pnl_dollar:+.2f}) | {reason} | no re-entry today")
+    logger.info(
+        f"CLOSE {symbol}: P&L={record['pnl_pct']:+.2f}% (${record['pnl_dollar']:+.2f}) "
+        f"| {reason} | no re-entry today"
+    )
 
 
 # ── Position monitor (runs every 60 s) ───────────────────────────────────────
@@ -349,32 +371,13 @@ def run_position_monitor():
                 close_reason = "bracket_filled_unknown_leg"
                 exit_price = current_price
 
-            pnl_pct = (exit_price - entry_price) / entry_price * 100
-            pnl_dollar = (exit_price - entry_price) * pos["qty"]
-
-            append_trade({
-                "type": "CLOSE",
-                "symbol": symbol,
-                "timestamp": now.isoformat(),
-                "exit_price": round(exit_price, 4),
-                "entry_price": round(entry_price, 4),
-                "qty": pos["qty"],
-                "pnl_pct": round(pnl_pct, 2),
-                "pnl_dollar": round(pnl_dollar, 2),
-                "close_reason": close_reason,
-                "entry_composite_score": pos.get("entry_composite_score"),
-                "exit_composite_score": None,
-                "exit_indicators": {},
-                "entry_indicators": pos.get("entry_indicators", {}),
-                "entry_sentiment_score": pos.get("entry_sentiment_score"),
-                "claude_reasoning": pos.get("claude_reasoning", ""),
-                "indicator_signals_at_entry": pos.get("indicator_signals", {}),
-            })
+            record = build_close_record(symbol, pos, exit_price, close_reason, now.isoformat())
+            append_trade(record)
 
             record_daily_closed(symbol)
             logger.info(
                 f"BRACKET FILL detected: {symbol} closed via {close_reason} | "
-                f"P&L={pnl_pct:+.2f}% (${pnl_dollar:+.2f}) | no re-entry today"
+                f"P&L={record['pnl_pct']:+.2f}% (${record['pnl_dollar']:+.2f}) | no re-entry today"
             )
             continue
 
@@ -637,28 +640,13 @@ def force_close_all():
             price = pos["entry_price"]
             logger.warning(f"Could not get price for {symbol} — using entry price for P&L calc.")
 
-        pnl_pct = (price - pos["entry_price"]) / pos["entry_price"] * 100
-        pnl_dollar = (price - pos["entry_price"]) * pos["qty"]
-
-        append_trade({
-            "type": "CLOSE",
-            "symbol": symbol,
-            "timestamp": datetime.now(ET).isoformat(),
-            "exit_price": round(price, 4),
-            "entry_price": round(pos["entry_price"], 4),
-            "qty": pos["qty"],
-            "pnl_pct": round(pnl_pct, 2),
-            "pnl_dollar": round(pnl_dollar, 2),
-            "close_reason": "end_of_day_force_close",
-            "entry_composite_score": pos.get("entry_composite_score"),
-            "exit_composite_score": None,
-            "exit_indicators": {},
-            "entry_indicators": pos.get("entry_indicators", {}),
-            "entry_sentiment_score": pos.get("entry_sentiment_score"),
-            "claude_reasoning": pos.get("claude_reasoning", ""),
-            "indicator_signals_at_entry": pos.get("indicator_signals", {}),
-        })
-        logger.info(f"EOD close {symbol}: P&L={pnl_pct:+.2f}% (${pnl_dollar:+.2f})")
+        record = build_close_record(
+            symbol, pos, price, "end_of_day_force_close", datetime.now(ET).isoformat()
+        )
+        append_trade(record)
+        logger.info(
+            f"EOD close {symbol}: P&L={record['pnl_pct']:+.2f}% (${record['pnl_dollar']:+.2f})"
+        )
 
     alpaca.close_all_positions()
     save_open_positions({})
@@ -666,6 +654,6 @@ def force_close_all():
 
 
 if __name__ == "__main__":
-    import logging as _l
-    _l.basicConfig(level=_l.INFO)
+    from trading_bot.logging_setup import enable_console_logging
+    enable_console_logging()
     run_trading_cycle()

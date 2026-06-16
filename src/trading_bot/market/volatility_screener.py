@@ -1,10 +1,8 @@
 import logging
 
-import numpy as np
-import pandas as pd
-
 from trading_bot import config
 from trading_bot.core.alpaca_client import AlpacaClient
+from trading_bot.core.indicator_engine import daily_atr_pct
 
 logger = logging.getLogger(__name__)
 
@@ -17,16 +15,9 @@ def _score_ticker(symbol: str, client: AlpacaClient) -> tuple[float, float]:
             return 0.0, 0.0
 
         close = df["close"]
-        prev_close = close.shift(1)
 
         # ATR(14) as % of price
-        tr = pd.concat([
-            df["high"] - df["low"],
-            (df["high"] - prev_close).abs(),
-            (df["low"] - prev_close).abs(),
-        ], axis=1).max(axis=1)
-        atr14 = tr.ewm(com=13, min_periods=14).mean().iloc[-1]
-        atr_pct = (atr14 / close.iloc[-1]) * 100
+        atr_pct = daily_atr_pct(df)
 
         # Average intraday range % (last 5 days)
         range_pct = ((df["high"] - df["low"]) / close).tail(5).mean() * 100
@@ -100,6 +91,6 @@ def run_volatility_screener() -> list[str]:
 
 
 if __name__ == "__main__":
-    import logging as _l
-    _l.basicConfig(level=_l.INFO)
+    from trading_bot.logging_setup import enable_console_logging
+    enable_console_logging()
     run_volatility_screener()

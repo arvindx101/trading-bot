@@ -46,7 +46,8 @@ The bot runs weekdays only, 9:30 AM â€“ 3:55 PM ET. Start and stop it manually â
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements.txt          # runtime deps
+.venv/bin/pip install -r requirements-dev.txt      # + ruff, pytest (for development)
 PYTHONPATH=src .venv/bin/python3 -m trading_bot.main   # Run directly (foreground)
 # or: .venv/bin/pip install -e .  &&  .venv/bin/python3 -m trading_bot.main
 ```
@@ -61,7 +62,12 @@ PYTHONPATH=src .venv/bin/python3 -m trading_bot.main   # Run directly (foregroun
 .venv/bin/python3 scripts/backtest.py     # 7-day backtest; outputs backtest_trades.csv + backtest_equity.json
 ```
 
-No linter or formatter is configured.
+## Linting
+
+```bash
+.venv/bin/python3 -m ruff check src/         # Lint (config in pyproject.toml [tool.ruff])
+.venv/bin/python3 -m ruff check src/ --fix   # Auto-fix
+```
 
 ## Architecture Overview
 

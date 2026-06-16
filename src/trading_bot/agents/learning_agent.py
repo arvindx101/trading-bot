@@ -1,13 +1,13 @@
 import json
 import logging
 import re
-from datetime import date, datetime
+from datetime import date
 from zoneinfo import ZoneInfo
 
 import anthropic
 
 from trading_bot import config
-from trading_bot.market.vix_regime import load_vix_regime, load_trading_params
+from trading_bot.market.vix_regime import load_trading_params, load_vix_regime
 
 logger = logging.getLogger(__name__)
 ET = ZoneInfo("America/New_York")
@@ -246,6 +246,6 @@ def run_learning_agent():
 
 
 if __name__ == "__main__":
-    import logging as _l
-    _l.basicConfig(level=_l.INFO)
+    from trading_bot.logging_setup import enable_console_logging
+    enable_console_logging()
     run_learning_agent()

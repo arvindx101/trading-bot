@@ -1,7 +1,8 @@
 import json
 import logging
 from dataclasses import dataclass
-from typing import Optional
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -9,6 +10,8 @@ import pandas as pd
 from trading_bot import config
 
 logger = logging.getLogger(__name__)
+ET = ZoneInfo("America/New_York")
+UTC = ZoneInfo("UTC")
 
 
 @dataclass
@@ -111,6 +114,15 @@ def _compute_atr(df: pd.DataFrame, period=14) -> pd.Series:
         (df["low"] - prev_close).abs(),
     ], axis=1).max(axis=1)
     return tr.ewm(com=period - 1, min_periods=period).mean()
+
+
+def daily_atr_pct(df: pd.DataFrame, period: int = 14) -> float:
+    """ATR(period) of daily bars as a percent of the latest close.
+
+    Shared by the volatility screener and watch-list agent for ranking.
+    """
+    atr14 = _compute_atr(df, period).iloc[-1]
+    return float(atr14 / df["close"].iloc[-1] * 100)
 
 
 def _compute_volume_ratio(volume: pd.Series, period=20) -> pd.Series:
@@ -270,8 +282,8 @@ def compute_indicators(
     symbol: str,
     df: pd.DataFrame,
     daily_df: "pd.DataFrame | None" = None,   # 5-day daily bars for volume context
-    as_of: "datetime | None" = None,           # pass historical datetime for backtesting
-) -> Optional[IndicatorValues]:
+    as_of: datetime | None = None,             # pass historical datetime for backtesting
+) -> IndicatorValues | None:
     if df is None or len(df) < 30:
         logger.warning(f"Insufficient bars for {symbol}: {len(df) if df is not None else 0}")
         return None
@@ -279,13 +291,11 @@ def compute_indicators(
     df = df.copy()
 
     # VWAP resets at market open each day.
-    ET = __import__("zoneinfo").ZoneInfo("America/New_York")
-    _dt = __import__("datetime")
-    ref_et = (as_of.astimezone(ET) if as_of is not None else _dt.datetime.now(ET))
+    ref_et = as_of.astimezone(ET) if as_of is not None else datetime.now(ET)
     market_open_today = ref_et.replace(hour=9, minute=30, second=0, microsecond=0)
     if df.index.tz is None:
         df.index = df.index.tz_localize("UTC")
-    df_today = df[df.index >= market_open_today.astimezone(__import__("zoneinfo").ZoneInfo("UTC"))]
+    df_today = df[df.index >= market_open_today.astimezone(UTC)]
     df_vwap = df_today if len(df_today) >= 2 else df
 
     vwap = _compute_vwap(df_vwap)

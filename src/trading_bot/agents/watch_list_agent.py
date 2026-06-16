@@ -2,11 +2,11 @@ import json
 import logging
 import re
 
-import pandas as pd
 import anthropic
 
 from trading_bot import config
 from trading_bot.core.alpaca_client import AlpacaClient
+from trading_bot.core.indicator_engine import daily_atr_pct
 
 logger = logging.getLogger(__name__)
 
@@ -23,18 +23,11 @@ def _score_stock(symbol: str, client: AlpacaClient) -> dict | None:
             return None
 
         close = df["close"]
-        prev_close = close.shift(1)
 
         avg_vol_20 = df["volume"].tail(20).mean()
         vol_spike = float(df["volume"].iloc[-1] / avg_vol_20) if avg_vol_20 > 0 else 1.0
 
-        tr = pd.concat([
-            df["high"] - df["low"],
-            (df["high"] - prev_close).abs(),
-            (df["low"] - prev_close).abs(),
-        ], axis=1).max(axis=1)
-        atr14 = tr.ewm(com=13, min_periods=14).mean().iloc[-1]
-        atr_pct = float(atr14 / close.iloc[-1] * 100)
+        atr_pct = daily_atr_pct(df)
 
         gap_pct = float(
             (df["open"].iloc[-1] - close.iloc[-2]) / close.iloc[-2] * 100
@@ -120,6 +113,6 @@ def run_watch_list_agent() -> list[str]:
 
 
 if __name__ == "__main__":
-    import logging as _l
-    _l.basicConfig(level=_l.INFO)
+    from trading_bot.logging_setup import enable_console_logging
+    enable_console_logging()
     run_watch_list_agent()

@@ -69,7 +69,7 @@ def _acquire_instance_lock():
         fcntl.flock(_lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         _lock_fh.write(str(os.getpid()))
         _lock_fh.flush()
-    except IOError:
+    except OSError:
         print(
             "[trading_bot] Another instance is already running — exiting.",
             flush=True,
@@ -143,13 +143,19 @@ def job_research():
     run_research_agent(watch_list)
 
 
-def job_trading():
-    now = datetime.now(ET)
+def _within_trading_window(now) -> bool:
+    """True on weekdays between 9:30 AM and 3:55 PM ET (the trade/monitor window)."""
     if now.weekday() >= 5:
-        return
+        return False
     if now.hour < 9 or (now.hour == 9 and now.minute < 30):
-        return
+        return False
     if now.hour > 15 or (now.hour == 15 and now.minute >= 55):
+        return False
+    return True
+
+
+def job_trading():
+    if not _within_trading_window(datetime.now(ET)):
         return
     logger.info("━━━ TRADING CYCLE ━━━")
     from trading_bot.agents.trading_agent import run_trading_cycle
@@ -157,12 +163,7 @@ def job_trading():
 
 
 def job_position_monitor():
-    now = datetime.now(ET)
-    if now.weekday() >= 5:
-        return
-    if now.hour < 9 or (now.hour == 9 and now.minute < 30):
-        return
-    if now.hour > 15 or (now.hour == 15 and now.minute >= 55):
+    if not _within_trading_window(datetime.now(ET)):
         return
     from trading_bot.agents.trading_agent import run_position_monitor
     run_position_monitor()
@@ -196,7 +197,7 @@ def job_heartbeat():
 # ── Scheduler setup ──────────────────────────────────────────────────────────
 
 def setup_scheduler():
-    kw = dict(day_of_week="mon-fri", timezone=ET)
+    kw = {"day_of_week": "mon-fri", "timezone": ET}
 
     scheduler.add_job(job_vix_regime,          CronTrigger(hour=8,  minute=55, **kw), id="vix_regime")
     scheduler.add_job(job_volatility_screener, CronTrigger(hour=8,  minute=45, **kw), id="volatility_screener")
@@ -236,7 +237,12 @@ def _reconcile_positions():
     2. Bot crashed mid-entry → position open in Alpaca but absent from local state.
     3. Bot starts after 3:55 PM with positions still open → force-close immediately.
     """
-    from trading_bot.agents.trading_agent import load_open_positions, save_open_positions, append_trade
+    from trading_bot.agents.trading_agent import (
+        append_trade,
+        build_close_record,
+        load_open_positions,
+        save_open_positions,
+    )
     from trading_bot.core.alpaca_client import AlpacaClient
 
     logger.info("RECONCILE: Checking Alpaca positions against local state…")
@@ -287,30 +293,15 @@ def _reconcile_positions():
                     exit_price = pos["entry_price"]
                     logger.warning(f"RECONCILE: Cannot fetch last price for {symbol} — using entry price for P&L")
 
-                pnl_pct    = (exit_price - pos["entry_price"]) / pos["entry_price"] * 100
-                pnl_dollar = (exit_price - pos["entry_price"]) * pos["qty"]
+                record = build_close_record(
+                    symbol, pos, exit_price, "bracket_filled_while_bot_offline", now.isoformat()
+                )
                 logger.warning(
                     f"RECONCILE: {symbol} in local state but gone from Alpaca — "
-                    f"bracket fired while offline. P&L≈{pnl_pct:+.2f}% (${pnl_dollar:+.2f})"
+                    f"bracket fired while offline. P&L≈{record['pnl_pct']:+.2f}% "
+                    f"(${record['pnl_dollar']:+.2f})"
                 )
-                append_trade({
-                    "type":                      "CLOSE",
-                    "symbol":                    symbol,
-                    "timestamp":                 now.isoformat(),
-                    "exit_price":                round(exit_price, 4),
-                    "entry_price":               round(pos["entry_price"], 4),
-                    "qty":                       pos["qty"],
-                    "pnl_pct":                   round(pnl_pct, 2),
-                    "pnl_dollar":                round(pnl_dollar, 2),
-                    "close_reason":              "bracket_filled_while_bot_offline",
-                    "entry_composite_score":     pos.get("entry_composite_score"),
-                    "exit_composite_score":      None,
-                    "exit_indicators":           {},
-                    "entry_indicators":          pos.get("entry_indicators", {}),
-                    "entry_sentiment_score":     pos.get("entry_sentiment_score"),
-                    "claude_reasoning":          pos.get("claude_reasoning", ""),
-                    "indicator_signals_at_entry": pos.get("indicator_signals", {}),
-                })
+                append_trade(record)
                 del local_positions[symbol]
                 changed = True
 

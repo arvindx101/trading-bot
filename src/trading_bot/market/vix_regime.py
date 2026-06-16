@@ -116,6 +116,6 @@ def load_trading_params() -> dict:
 
 
 if __name__ == "__main__":
-    import logging as _l
-    _l.basicConfig(level=_l.INFO)
+    from trading_bot.logging_setup import enable_console_logging
+    enable_console_logging()
     fetch_vix_regime()

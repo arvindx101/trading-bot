@@ -8,10 +8,8 @@ Live API tests:   pytest test_agents.py -v -m live
 
 import json
 import math
-import tempfile
 from datetime import datetime, timedelta
-from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -93,10 +91,9 @@ class TestAlpacaClient:
     @pytest.mark.live
     def test_account_is_paper(self, alpaca):
         """Confirm we are on the paper trading account, not live."""
-        account = alpaca.get_account()
+        alpaca.get_account()  # smoke check that the client connects
         # Paper accounts always have id starting with a known pattern,
         # and the base_url in the client must be the paper endpoint.
-        from alpaca.trading.client import TradingClient
         assert alpaca._trading._base_url == config.ALPACA_PAPER_URL or \
                "paper" in str(alpaca._trading._base_url).lower(), \
                "SAFETY: client is NOT pointing at paper endpoint!"
@@ -112,7 +109,7 @@ class TestAlpacaClient:
     def test_get_intraday_bars_shape(self, live_bars):
         assert live_bars is not None
         assert not live_bars.empty
-        assert set(["open", "high", "low", "close", "volume"]).issubset(live_bars.columns)
+        assert {"open", "high", "low", "close", "volume"}.issubset(live_bars.columns)
         print(f"\n  Intraday bars returned: {len(live_bars)} rows")
 
     @pytest.mark.live
@@ -236,8 +233,9 @@ class TestIndicatorEngine:
 
     @pytest.mark.unit
     def test_compute_indicators_returns_all_fields(self, synthetic_bars):
-        from trading_bot.core.indicator_engine import compute_indicators, IndicatorValues
         import dataclasses
+
+        from trading_bot.core.indicator_engine import IndicatorValues, compute_indicators
         iv = compute_indicators(TEST_SYMBOL, synthetic_bars)
         assert iv is not None
         fields = {f.name for f in dataclasses.fields(IndicatorValues)}
@@ -271,7 +269,8 @@ class TestIndicatorEngine:
         closes = np.linspace(100, 120, n) + rng.normal(0, 0.1, n)
         highs  = closes + 0.5
         lows   = closes - 0.5
-        opens  = np.roll(closes, 1); opens[0] = 100
+        opens  = np.roll(closes, 1)
+        opens[0] = 100
         volumes = np.linspace(1_000_000, 3_000_000, n)
         idx = pd.date_range("2024-01-02 09:30", periods=n, freq="5min", tz=ET)
         df = pd.DataFrame({"open": opens, "high": highs, "low": lows,
@@ -456,29 +455,14 @@ class TestTradingAgent:
     @pytest.mark.unit
     def test_position_sizing_scales_with_atr(self):
         from trading_bot.agents.trading_agent import _position_size
-        # Use a cheap stock so shares_by_risk (not the % cap) is the binding constraint.
-        # portfolio=$50k, price=$5, MAX_POSITION_PCT=5% → cap = 500 shares
-        # atr=0.10 → shares_by_risk = 500/0.10 = 5000 → capped at 500
-        # atr=1.00 → shares_by_risk = 500/1.00 = 500 → exactly at cap (tie)
-        # Use exaggerated ATR so risk constraint bites before the % cap:
-        # price=$500, cap = 50000*0.05/500 = 5 shares
-        # atr=0.50 → risk_amount=500, shares_by_risk=1000 → capped at 5
-        # Fine — let's just test the formula directly with ATR small enough to be binding:
-        # portfolio=$1_000_000, price=$10, cap=5000 shares
-        # atr=0.10 → shares_by_risk=1_000_000*0.01/0.10 = 100_000 → capped at 5000
-        # So % cap always wins at scale. Test the raw formula instead:
-        portfolio = 10_000.0
-        price = 200.0
-        # cap = 10000*0.05/200 = 2.5 shares → min(shares_by_risk, 2.5) will differ
-        # atr=5.0 → shares_by_risk = 100/5 = 20 → min(20,2.5)=2.5
-        # Use large portfolio where risk constraint dominates:
+        # Large portfolio + cheap stock so the ATR risk constraint binds before the % cap.
+        # cap = 1_000_000 * 5% / 10 = 5000 shares
         portfolio = 1_000_000.0
         price = 10.0
-        # cap = 1_000_000*0.05/10 = 5000
-        # atr=0.10 → risk=10_000, shares_by_risk=100_000 → capped at 5000
-        # atr=50.0 → risk=10_000, shares_by_risk=200 → binding (200 < 5000)
-        qty_low_atr  = _position_size(portfolio, price, atr=0.50)   # shares_by_risk=20000 → 5000
-        qty_high_atr = _position_size(portfolio, price, atr=50.0)   # shares_by_risk=200   → 200
+        # atr=0.50 → shares_by_risk = 1_000_000*0.5%/0.50 = 10_000 → capped at 5000
+        # atr=50.0 → shares_by_risk = 1_000_000*0.5%/50.0 = 100   → binding (100 < 5000)
+        qty_low_atr  = _position_size(portfolio, price, atr=0.50)
+        qty_high_atr = _position_size(portfolio, price, atr=50.0)
         assert qty_low_atr > qty_high_atr, (
             f"Expected low-ATR qty ({qty_low_atr}) > high-ATR qty ({qty_high_atr})"
         )
@@ -501,7 +485,7 @@ class TestTradingAgent:
 
     @pytest.mark.unit
     def test_open_positions_persistence(self, tmp_path, monkeypatch):
-        from trading_bot.agents.trading_agent import save_open_positions, load_open_positions
+        from trading_bot.agents.trading_agent import load_open_positions, save_open_positions
         pos_file = tmp_path / "open_positions.json"
         monkeypatch.setattr(config, "OPEN_POSITIONS_FILE", pos_file)
 
@@ -512,12 +496,11 @@ class TestTradingAgent:
 
     @pytest.mark.unit
     def test_trade_journal_append(self, tmp_path, monkeypatch):
-        from trading_bot.agents.trading_agent import append_trade, load_open_positions
+        from trading_bot.agents.trading_agent import append_trade
         journal_file = tmp_path / "trade_journal.json"
         journal_file.write_text("[]")
         monkeypatch.setattr(config, "TRADE_JOURNAL_FILE", journal_file)
 
-        from trading_bot.agents.trading_agent import append_trade
         append_trade({"type": "BUY", "symbol": "AAPL", "price": 150.0})
         append_trade({"type": "CLOSE", "symbol": "AAPL", "price": 155.0})
 
@@ -530,10 +513,11 @@ class TestTradingAgent:
     @pytest.mark.live
     def test_claude_decision_structure(self, tmp_path, monkeypatch):
         """Claude must return a valid structured decision for a real indicator snapshot."""
-        from trading_bot.agents.trading_agent import _ask_claude
-        from trading_bot.core.indicator_engine import compute_indicators
-        from trading_bot.core.alpaca_client import AlpacaClient
         import anthropic as ant
+
+        from trading_bot.agents.trading_agent import _ask_claude_batch
+        from trading_bot.core.alpaca_client import AlpacaClient
+        from trading_bot.core.indicator_engine import compute_indicators
 
         alpaca = AlpacaClient()
         bars = alpaca.get_intraday_bars(TEST_SYMBOL)
@@ -543,15 +527,15 @@ class TestTradingAgent:
         ai = ant.Anthropic(api_key=config.ANTHROPIC_API_KEY)
         weights = json.loads(config.INDICATOR_WEIGHTS_FILE.read_text())
 
-        decision = _ask_claude(
-            symbol=TEST_SYMBOL,
-            iv=iv,
+        decisions = _ask_claude_batch(
+            batch=[(TEST_SYMBOL, iv, None)],
             research={},
             strategy_memory="",
             weights=weights,
-            existing_pos=None,
             ai=ai,
         )
+        assert TEST_SYMBOL in decisions
+        decision = decisions[TEST_SYMBOL]
 
         assert "action" in decision
         assert decision["action"] in ("BUY", "HOLD", "CLOSE")
@@ -584,7 +568,6 @@ class TestTradingAgent:
 
         orders_placed = []
 
-        original_place = None
         from trading_bot.core.alpaca_client import AlpacaClient
 
         def mock_place(self, symbol, qty, side):

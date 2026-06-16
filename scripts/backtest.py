@@ -20,7 +20,6 @@ from zoneinfo import ZoneInfo
 # editable install by putting the package's src/ directory on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import numpy as np
 import pandas as pd
 import requests
 from alpaca.data.historical import StockHistoricalDataClient

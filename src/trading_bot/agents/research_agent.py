@@ -5,9 +5,9 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import anthropic
 import feedparser
 import requests
-import anthropic
 
 from trading_bot import config
 
@@ -407,8 +407,8 @@ def run_research_agent(watch_list: list[str]) -> dict:
 
 
 if __name__ == "__main__":
-    import logging as _l
-    _l.basicConfig(level=_l.INFO)
+    from trading_bot.logging_setup import enable_console_logging
+    enable_console_logging()
     wl = (
         [t.strip() for t in config.WATCH_LIST_FILE.read_text().splitlines() if t.strip()]
         if config.WATCH_LIST_FILE.exists()
