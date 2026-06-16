@@ -40,7 +40,7 @@ else
 fi
 
 echo "==> Installing systemd service…"
-sudo cp "$INSTALL_DIR/trading-bot.service" /etc/systemd/system/${SERVICE_NAME}.service
+sudo cp "$INSTALL_DIR/deploy/trading-bot.service" /etc/systemd/system/${SERVICE_NAME}.service
 sudo systemctl daemon-reload
 sudo systemctl enable ${SERVICE_NAME}.service
 

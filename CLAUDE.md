@@ -2,11 +2,41 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Project Layout
+
+The code is a `src/`-layout package. Source lives under `src/trading_bot/`, with
+runtime state in `data/`, ops scripts in `scripts/`, deploy files in `deploy/`,
+tests in `tests/`, and docs in `docs/`.
+
+```
+src/trading_bot/
+  config.py                 # central config + file paths (BASE_DIR = project root, DATA_DIR = data/)
+  main.py                   # APScheduler entry point (run as `python -m trading_bot.main`)
+  core/
+    alpaca_client.py        # alpaca-py wrapper (paper only)
+    indicator_engine.py     # technical indicators + composite score
+  agents/
+    trading_agent.py        # per-cycle BUY/HOLD/CLOSE + position monitor
+    research_agent.py        # RSS/Reddit/StockTwits sentiment
+    watch_list_agent.py     # daily stock selection
+    learning_agent.py       # post-market weight/param tuning
+  market/
+    vix_regime.py           # VIX/SPY regime classification
+    volatility_screener.py  # daily volatility ranking + max-price filter
+scripts/    start.sh stop.sh server_setup.sh backtest.py
+deploy/     trading-bot.service
+tests/      test_agents.py
+data/       all runtime state (JSON/txt/md) — see State / Persistence below
+```
+
+The package is made importable via `pythonpath`/`PYTHONPATH=src` (no install
+required); `pyproject.toml` also supports `pip install -e .`.
+
 ## Running the Bot
 
 ```bash
-./start.sh        # Start bot in background (creates .venv if missing, logs to trading_bot.log)
-./stop.sh         # Stop bot gracefully (SIGTERM → SIGKILL after 2s)
+./scripts/start.sh        # Start bot in background (creates .venv if missing, logs to trading_bot.log)
+./scripts/stop.sh         # Stop bot gracefully (SIGTERM → SIGKILL after 2s)
 tail -f trading_bot.log   # Monitor live output
 ```
 
@@ -17,17 +47,18 @@ The bot runs weekdays only, 9:30 AM – 3:55 PM ET. Start and stop it manually �
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python3 main.py   # Run directly (foreground)
+PYTHONPATH=src .venv/bin/python3 -m trading_bot.main   # Run directly (foreground)
+# or: .venv/bin/pip install -e .  &&  .venv/bin/python3 -m trading_bot.main
 ```
 
 ## Testing & Backtesting
 
 ```bash
-pytest test_agents.py -v               # All tests
-pytest test_agents.py -v -m unit       # Unit tests only (no API calls)
-pytest test_agents.py -v -m live       # Tests requiring live Alpaca credentials
+.venv/bin/python3 -m pytest -v            # All tests (pytest.ini sets pythonpath=src, testpaths=tests)
+.venv/bin/python3 -m pytest -v -m unit    # Unit tests only (no API calls)
+.venv/bin/python3 -m pytest -v -m live    # Tests requiring live Alpaca credentials
 
-.venv/bin/python3 backtest.py          # 7-day backtest; outputs backtest_trades.csv + backtest_equity.json
+.venv/bin/python3 scripts/backtest.py     # 7-day backtest; outputs backtest_trades.csv + backtest_equity.json
 ```
 
 No linter or formatter is configured.
@@ -76,7 +107,13 @@ APScheduler drives all jobs on ET timezone, weekdays only:
 
 Risk-based: `shares = portfolio × 0.5% / ATR_per_share`, capped at `portfolio × 5% / price`. Scaled down ×0.5 in HIGH_VOL regime; no new entries in CRISIS.
 
-### State / Persistence (all JSON)
+### State / Persistence
+
+State is split by lifetime. **Persistent** state lives at `data/` and carries
+across trading days. **Daily artifacts** are regenerated each day and written to
+`data/<YYYY-MM-DD>/` (the run date is fixed at process start; `config.DAILY_DIR`).
+
+Persistent — `data/`:
 
 | File | Purpose |
 |---|---|
@@ -84,11 +121,19 @@ Risk-based: `shares = portfolio × 0.5% / ATR_per_share`, capped at `portfolio �
 | `trade_journal.json` | Full transaction history (BUY + CLOSE) |
 | `indicator_weights.json` | Learned per-indicator weights (updated daily by learning agent) |
 | `trading_params.json` | Learned entry hours, RSI/VWAP thresholds |
+| `strategy_memory.md` | Freeform notes fed to Claude as context |
+| `indicator_performance_log.md` | Cumulative indicator performance log |
+| `tickers.txt` | Input universe to screen |
+
+Daily artifacts — `data/<run date>/`:
+
+| File | Purpose |
+|---|---|
+| `daily_tradeable.txt` | Top-50 volatility-screened tickers for the day |
+| `watch_list.txt` | Today's 20–30 selected tickers |
 | `vix_regime.json` | Today's regime classification |
 | `research_report.json` | Cached sentiment scores and catalysts per ticker |
 | `daily_closed.json` | Symbols closed today (prevents same-day re-entry) |
-| `watch_list.txt` | Today's 20–30 selected tickers |
-| `strategy_memory.md` | Freeform notes fed to Claude as context |
 
 ### Claude Integration
 

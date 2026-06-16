@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 User=ubuntu
 WorkingDirectory=/home/ubuntu/trading_bot
-ExecStart=/home/ubuntu/trading_bot/start.sh --foreground
+ExecStart=/home/ubuntu/trading_bot/scripts/start.sh --foreground
 Restart=on-failure
 RestartSec=30
 # Bot writes to trading_bot.log via its own file handler — suppress systemd stdout

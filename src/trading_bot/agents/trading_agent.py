@@ -8,10 +8,10 @@ from zoneinfo import ZoneInfo
 
 import anthropic
 
-import config
-from alpaca_client import AlpacaClient
-from indicator_engine import IndicatorValues, compute_indicators
-from vix_regime import load_vix_regime, load_trading_params
+from trading_bot import config
+from trading_bot.core.alpaca_client import AlpacaClient
+from trading_bot.core.indicator_engine import IndicatorValues, compute_indicators
+from trading_bot.market.vix_regime import load_vix_regime, load_trading_params
 
 logger = logging.getLogger(__name__)
 ET = ZoneInfo("America/New_York")

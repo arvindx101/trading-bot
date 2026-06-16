@@ -9,7 +9,7 @@ import feedparser
 import requests
 import anthropic
 
-import config
+from trading_bot import config
 
 logger = logging.getLogger(__name__)
 ET = ZoneInfo("America/New_York")

@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo
 
 import anthropic
 
-import config
-from vix_regime import load_vix_regime, load_trading_params
+from trading_bot import config
+from trading_bot.market.vix_regime import load_vix_regime, load_trading_params
 
 logger = logging.getLogger(__name__)
 ET = ZoneInfo("America/New_York")

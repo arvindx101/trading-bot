@@ -5,8 +5,8 @@ import re
 import pandas as pd
 import anthropic
 
-import config
-from alpaca_client import AlpacaClient
+from trading_bot import config
+from trading_bot.core.alpaca_client import AlpacaClient
 
 logger = logging.getLogger(__name__)
 

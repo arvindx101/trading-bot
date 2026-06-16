@@ -6,7 +6,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
-import config
+from trading_bot import config
 
 logger = logging.getLogger(__name__)
 

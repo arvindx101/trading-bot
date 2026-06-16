@@ -1,22 +1,40 @@
 import os
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
 from dotenv import load_dotenv
 
-load_dotenv()
+# Project root = three levels up from src/trading_bot/config.py.
+# BASE_DIR holds operational files (pid/lock/log) and backtest outputs.
+BASE_DIR = Path(__file__).resolve().parents[2]
+# DATA_DIR holds persistent runtime state (positions, journal, learned params…).
+DATA_DIR = BASE_DIR / "data"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-BASE_DIR = Path(__file__).parent
+# DAILY_DIR = data/<YYYY-MM-DD> holds artifacts regenerated each trading day
+# (watch list, screener output, regime, sentiment, same-day-closed list). The
+# date is fixed at process start (the bot launches each morning), so all jobs in
+# a single run share one dated folder. Persistent/learned state stays in DATA_DIR.
+RUN_DATE = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+DAILY_DIR = DATA_DIR / RUN_DATE
+DAILY_DIR.mkdir(parents=True, exist_ok=True)
 
-# Data files
-TICKERS_FILE = BASE_DIR / "tickers.txt"
-DAILY_TRADEABLE_FILE = BASE_DIR / "daily_tradeable.txt"
-WATCH_LIST_FILE = BASE_DIR / "watch_list.txt"
-TRADE_JOURNAL_FILE = BASE_DIR / "trade_journal.json"
-INDICATOR_WEIGHTS_FILE = BASE_DIR / "indicator_weights.json"
-STRATEGY_MEMORY_FILE = BASE_DIR / "strategy_memory.md"
-INDICATOR_PERFORMANCE_LOG = BASE_DIR / "indicator_performance_log.md"
-RESEARCH_REPORT_FILE = BASE_DIR / "research_report.json"
-OPEN_POSITIONS_FILE = BASE_DIR / "open_positions.json"
-DAILY_CLOSED_FILE   = BASE_DIR / "daily_closed.json"
+load_dotenv(BASE_DIR / ".env")
+
+# ── Persistent state (carries across trading days) ──
+TICKERS_FILE = DATA_DIR / "tickers.txt"
+TRADE_JOURNAL_FILE = DATA_DIR / "trade_journal.json"
+INDICATOR_WEIGHTS_FILE = DATA_DIR / "indicator_weights.json"
+STRATEGY_MEMORY_FILE = DATA_DIR / "strategy_memory.md"
+INDICATOR_PERFORMANCE_LOG = DATA_DIR / "indicator_performance_log.md"
+OPEN_POSITIONS_FILE = DATA_DIR / "open_positions.json"
+
+# ── Daily artifacts (regenerated each day → data/<run date>/) ──
+DAILY_TRADEABLE_FILE = DAILY_DIR / "daily_tradeable.txt"
+WATCH_LIST_FILE = DAILY_DIR / "watch_list.txt"
+RESEARCH_REPORT_FILE = DAILY_DIR / "research_report.json"
+DAILY_CLOSED_FILE   = DAILY_DIR / "daily_closed.json"
 
 # Alpaca — PAPER TRADING ONLY
 ALPACA_API_KEY = os.getenv("ALPACA_API_KEY", "")
@@ -64,8 +82,8 @@ VWAP_SLOPE_MIN = -0.3          # % VWAP drift over 10 bars; below this = downtre
 HIGH_VOL_POSITION_MULT = 0.5   # Halve position size in HIGH_VOL / CRISIS regimes
 
 # Paths
-VIX_REGIME_FILE    = BASE_DIR / "vix_regime.json"
-TRADING_PARAMS_FILE = BASE_DIR / "trading_params.json"
+VIX_REGIME_FILE    = DAILY_DIR / "vix_regime.json"     # daily artifact
+TRADING_PARAMS_FILE = DATA_DIR / "trading_params.json"  # learned, persistent
 
 # Indicator engine
 BAR_TIMEFRAME_MINUTES = 5

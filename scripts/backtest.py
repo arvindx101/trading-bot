@@ -13,7 +13,12 @@ import logging
 import sys
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
+
+# Allow running this script directly (python scripts/backtest.py) without an
+# editable install by putting the package's src/ directory on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import numpy as np
 import pandas as pd
@@ -22,8 +27,8 @@ from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
-import config
-from indicator_engine import compute_indicators
+from trading_bot import config
+from trading_bot.core.indicator_engine import compute_indicators
 
 logging.basicConfig(
     level=logging.INFO,

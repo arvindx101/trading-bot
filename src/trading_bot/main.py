@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-import config
+from trading_bot import config
 
 PID_FILE  = config.BASE_DIR / "trading_bot.pid"
 LOCK_FILE = config.BASE_DIR / "trading_bot.lock"
@@ -114,31 +114,31 @@ def _clear_pid():
 
 def job_vix_regime():
     logger.info("━━━ VIX REGIME ━━━")
-    from vix_regime import fetch_vix_regime
+    from trading_bot.market.vix_regime import fetch_vix_regime
     fetch_vix_regime()
 
 
 def job_volatility_screener():
     logger.info("━━━ VOLATILITY SCREENER ━━━")
-    from volatility_screener import run_volatility_screener
+    from trading_bot.market.volatility_screener import run_volatility_screener
     run_volatility_screener()
 
 
 def job_watch_list():
     logger.info("━━━ WATCH LIST AGENT ━━━")
-    from trading_agent import reset_daily_closed
+    from trading_bot.agents.trading_agent import reset_daily_closed
     reset_daily_closed()
-    from watch_list_agent import run_watch_list_agent
+    from trading_bot.agents.watch_list_agent import run_watch_list_agent
     run_watch_list_agent()
 
 
 def job_research():
     logger.info("━━━ RESEARCH AGENT ━━━")
-    from research_agent import run_research_agent
+    from trading_bot.agents.research_agent import run_research_agent
     if config.WATCH_LIST_FILE.exists():
         watch_list = [t.strip() for t in config.WATCH_LIST_FILE.read_text().splitlines() if t.strip()]
     else:
-        from watch_list_agent import _load_universe
+        from trading_bot.agents.watch_list_agent import _load_universe
         watch_list = _load_universe()[: config.WATCH_LIST_MAX]
     run_research_agent(watch_list)
 
@@ -152,7 +152,7 @@ def job_trading():
     if now.hour > 15 or (now.hour == 15 and now.minute >= 55):
         return
     logger.info("━━━ TRADING CYCLE ━━━")
-    from trading_agent import run_trading_cycle
+    from trading_bot.agents.trading_agent import run_trading_cycle
     run_trading_cycle()
 
 
@@ -164,26 +164,26 @@ def job_position_monitor():
         return
     if now.hour > 15 or (now.hour == 15 and now.minute >= 55):
         return
-    from trading_agent import run_position_monitor
+    from trading_bot.agents.trading_agent import run_position_monitor
     run_position_monitor()
 
 
 def job_force_close():
     logger.info("━━━ FORCE CLOSE ALL POSITIONS ━━━")
-    from trading_agent import force_close_all
+    from trading_bot.agents.trading_agent import force_close_all
     force_close_all()
 
 
 def job_learning():
     logger.info("━━━ LEARNING AGENT ━━━")
-    from learning_agent import run_learning_agent
+    from trading_bot.agents.learning_agent import run_learning_agent
     run_learning_agent()
 
 
 def job_heartbeat():
     now = datetime.now(ET)
     try:
-        from trading_agent import load_open_positions
+        from trading_bot.agents.trading_agent import load_open_positions
         open_pos = load_open_positions()
         n_pos = len(open_pos)
     except Exception:
@@ -236,8 +236,8 @@ def _reconcile_positions():
     2. Bot crashed mid-entry → position open in Alpaca but absent from local state.
     3. Bot starts after 3:55 PM with positions still open → force-close immediately.
     """
-    from trading_agent import load_open_positions, save_open_positions, append_trade
-    from alpaca_client import AlpacaClient
+    from trading_bot.agents.trading_agent import load_open_positions, save_open_positions, append_trade
+    from trading_bot.core.alpaca_client import AlpacaClient
 
     logger.info("RECONCILE: Checking Alpaca positions against local state…")
     try:

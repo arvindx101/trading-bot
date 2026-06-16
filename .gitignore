@@ -9,6 +9,11 @@ __pycache__/
 *.pyd
 .pytest_cache/
 
+# ── Packaging build artifacts ────────────────────────────────────────────────
+*.egg-info/
+build/
+dist/
+
 # ── Runtime state (generated each trading day) ────────────────────────────────
 trading_bot.pid
 trading_bot.lock
@@ -26,6 +31,9 @@ research_report.json
 watch_list.txt
 daily_tradeable.txt
 vix_regime.json
+
+# Per-day artifact folders: data/<YYYY-MM-DD>/
+data/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/
 
 # ── Backtest outputs ──────────────────────────────────────────────────────────
 backtest_trades.csv

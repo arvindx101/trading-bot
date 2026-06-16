@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import config
+from trading_bot import config
 
 ET = ZoneInfo("America/New_York")
 TEST_SYMBOL = "AAPL"
@@ -57,7 +57,7 @@ def _synthetic_bars(n: int = 100, start_price: float = 150.0) -> pd.DataFrame:
 
 @pytest.fixture(scope="module")
 def alpaca():
-    from alpaca_client import AlpacaClient
+    from trading_bot.core.alpaca_client import AlpacaClient
     return AlpacaClient()
 
 
@@ -149,14 +149,14 @@ class TestIndicatorEngine:
 
     @pytest.mark.unit
     def test_vwap_is_positive(self, synthetic_bars):
-        from indicator_engine import _compute_vwap
+        from trading_bot.core.indicator_engine import _compute_vwap
         vwap = _compute_vwap(synthetic_bars)
         assert (vwap > 0).all()
         assert not vwap.isna().all()
 
     @pytest.mark.unit
     def test_rsi_bounds(self, synthetic_bars):
-        from indicator_engine import _compute_rsi
+        from trading_bot.core.indicator_engine import _compute_rsi
         rsi = _compute_rsi(synthetic_bars["close"])
         valid = rsi.dropna()
         assert (valid >= 0).all() and (valid <= 100).all(), "RSI out of [0, 100]"
@@ -164,14 +164,14 @@ class TestIndicatorEngine:
     @pytest.mark.unit
     def test_rsi_mean_reversion(self):
         """Strongly trending up data should push RSI toward overbought (>60)."""
-        from indicator_engine import _compute_rsi
+        from trading_bot.core.indicator_engine import _compute_rsi
         close = pd.Series([100 + i * 0.5 for i in range(50)])
         rsi = _compute_rsi(close).dropna()
         assert rsi.iloc[-1] > 60
 
     @pytest.mark.unit
     def test_macd_components(self, synthetic_bars):
-        from indicator_engine import _compute_macd
+        from trading_bot.core.indicator_engine import _compute_macd
         macd, signal, hist = _compute_macd(synthetic_bars["close"])
         # Histogram must equal MACD minus signal
         diff = (macd - signal - hist).dropna().abs()
@@ -179,7 +179,7 @@ class TestIndicatorEngine:
 
     @pytest.mark.unit
     def test_bollinger_bands_ordering(self, synthetic_bars):
-        from indicator_engine import _compute_bollinger
+        from trading_bot.core.indicator_engine import _compute_bollinger
         upper, mid, lower = _compute_bollinger(synthetic_bars["close"])
         valid = ~upper.isna()
         assert (upper[valid] >= mid[valid]).all(), "upper < mid"
@@ -187,14 +187,14 @@ class TestIndicatorEngine:
 
     @pytest.mark.unit
     def test_atr_positive(self, synthetic_bars):
-        from indicator_engine import _compute_atr
+        from trading_bot.core.indicator_engine import _compute_atr
         atr = _compute_atr(synthetic_bars)
         valid = atr.dropna()
         assert (valid > 0).all(), "ATR must be positive"
 
     @pytest.mark.unit
     def test_volume_ratio_baseline(self, synthetic_bars):
-        from indicator_engine import _compute_volume_ratio
+        from trading_bot.core.indicator_engine import _compute_volume_ratio
         vr = _compute_volume_ratio(synthetic_bars["volume"])
         valid = vr.dropna()
         # With random volume, ratio should cluster around 1.0
@@ -202,7 +202,7 @@ class TestIndicatorEngine:
 
     @pytest.mark.unit
     def test_stochastic_bounds(self, synthetic_bars):
-        from indicator_engine import _compute_stochastic
+        from trading_bot.core.indicator_engine import _compute_stochastic
         k, d = _compute_stochastic(synthetic_bars)
         valid_k = k.dropna()
         valid_d = d.dropna()
@@ -211,14 +211,14 @@ class TestIndicatorEngine:
 
     @pytest.mark.unit
     def test_obv_cumulative(self, synthetic_bars):
-        from indicator_engine import _compute_obv
+        from trading_bot.core.indicator_engine import _compute_obv
         obv = _compute_obv(synthetic_bars)
         assert len(obv) == len(synthetic_bars)
         assert not obv.isna().any()
 
     @pytest.mark.unit
     def test_vwap_bands_ordering(self, synthetic_bars):
-        from indicator_engine import _compute_vwap, _compute_vwap_bands
+        from trading_bot.core.indicator_engine import _compute_vwap, _compute_vwap_bands
         vwap = _compute_vwap(synthetic_bars)
         s1u, s1l, s2u, s2l = _compute_vwap_bands(synthetic_bars, vwap)
         valid = ~s2u.isna()
@@ -227,7 +227,7 @@ class TestIndicatorEngine:
 
     @pytest.mark.unit
     def test_composite_score_range(self, synthetic_bars):
-        from indicator_engine import compute_indicators
+        from trading_bot.core.indicator_engine import compute_indicators
         iv = compute_indicators(TEST_SYMBOL, synthetic_bars)
         assert iv is not None
         assert -100 <= iv.composite_score <= 100
@@ -236,7 +236,7 @@ class TestIndicatorEngine:
 
     @pytest.mark.unit
     def test_compute_indicators_returns_all_fields(self, synthetic_bars):
-        from indicator_engine import compute_indicators, IndicatorValues
+        from trading_bot.core.indicator_engine import compute_indicators, IndicatorValues
         import dataclasses
         iv = compute_indicators(TEST_SYMBOL, synthetic_bars)
         assert iv is not None
@@ -247,23 +247,24 @@ class TestIndicatorEngine:
 
     @pytest.mark.unit
     def test_insufficient_bars_returns_none(self):
-        from indicator_engine import compute_indicators
+        from trading_bot.core.indicator_engine import compute_indicators
         tiny = _synthetic_bars(10)
         result = compute_indicators(TEST_SYMBOL, tiny)
         assert result is None
 
     @pytest.mark.unit
     def test_weight_loading(self):
-        from indicator_engine import load_weights
+        from trading_bot.core.indicator_engine import load_weights
         weights = load_weights()
-        assert len(weights) == 10
+        # At least the base indicator set; the learning agent may add derived ones.
+        assert len(weights) >= 10
         total = sum(weights.values())
         assert abs(total - 100.0) < 0.1, f"Weights sum to {total}, expected 100"
 
     @pytest.mark.unit
     def test_buy_signal_on_bullish_data(self):
         """Strongly bullish synthetic data should produce a BUY signal."""
-        from indicator_engine import compute_indicators
+        from trading_bot.core.indicator_engine import compute_indicators
         # Price consistently above VWAP, high volume
         n = 80
         rng = np.random.default_rng(0)
@@ -281,7 +282,7 @@ class TestIndicatorEngine:
 
     @pytest.mark.live
     def test_live_indicators(self, live_bars):
-        from indicator_engine import compute_indicators
+        from trading_bot.core.indicator_engine import compute_indicators
         iv = compute_indicators(TEST_SYMBOL, live_bars)
         assert iv is not None
         assert iv.current_price > 0
@@ -305,7 +306,7 @@ class TestVolatilityScreener:
     @pytest.mark.unit
     def test_passthrough_when_under_limit(self, tmp_path, monkeypatch):
         """≤50 tickers must pass through without scoring."""
-        from volatility_screener import run_volatility_screener
+        from trading_bot.market.volatility_screener import run_volatility_screener
 
         tickers = [f"SYM{i}" for i in range(10)]
         tickers_file = tmp_path / "tickers.txt"
@@ -315,16 +316,19 @@ class TestVolatilityScreener:
         monkeypatch.setattr(config, "TICKERS_FILE", tickers_file)
         monkeypatch.setattr(config, "DAILY_TRADEABLE_FILE", daily_file)
 
-        with patch("volatility_screener.AlpacaClient") as mock_alpaca:
+        with patch("trading_bot.market.volatility_screener.AlpacaClient") as mock_alpaca:
+            # Price filter checks a quote per ticker; keep all under MAX_STOCK_PRICE.
+            mock_alpaca.return_value.get_latest_price.return_value = 50.0
             result = run_volatility_screener()
 
         assert set(result) == set(tickers)
         assert daily_file.exists()
-        mock_alpaca.assert_not_called()  # Alpaca should NOT be called
+        # Passthrough must NOT run the volatility scorer (no daily-bar fetch).
+        mock_alpaca.return_value.get_daily_bars.assert_not_called()
 
     @pytest.mark.live
     def test_scores_real_tickers(self, alpaca):
-        from volatility_screener import _score_ticker
+        from trading_bot.market.volatility_screener import _score_ticker
         score, price = _score_ticker(TEST_SYMBOL, alpaca)
         assert isinstance(score, float)
         assert isinstance(price, float)
@@ -335,7 +339,7 @@ class TestVolatilityScreener:
     @pytest.mark.live
     def test_top50_selection(self, alpaca, monkeypatch, tmp_path):
         """With >50 tickers, should return exactly 50."""
-        from volatility_screener import run_volatility_screener
+        from trading_bot.market.volatility_screener import run_volatility_screener
 
         # Build a fake list of 55 tickers (use real ones + fake ones)
         tickers = TEST_SYMBOLS + [f"FAKE{i}" for i in range(52)]
@@ -359,7 +363,7 @@ class TestWatchListAgent:
 
     @pytest.mark.live
     def test_score_stock_returns_dict(self, alpaca):
-        from watch_list_agent import _score_stock
+        from trading_bot.agents.watch_list_agent import _score_stock
         result = _score_stock(TEST_SYMBOL, alpaca)
         assert result is not None
         assert "symbol" in result
@@ -371,7 +375,7 @@ class TestWatchListAgent:
 
     @pytest.mark.live
     def test_full_watch_list_generation(self, tmp_path, monkeypatch):
-        from watch_list_agent import run_watch_list_agent
+        from trading_bot.agents.watch_list_agent import run_watch_list_agent
 
         tickers_file = tmp_path / "tickers.txt"
         tickers_file.write_text("\n".join(TEST_SYMBOLS))
@@ -397,7 +401,7 @@ class TestResearchAgent:
 
     @pytest.mark.live
     def test_rss_fetch_returns_list(self):
-        from research_agent import _fetch_rss
+        from trading_bot.agents.research_agent import _fetch_rss
         items = _fetch_rss("https://feeds.marketwatch.com/marketwatch/topstories/")
         assert isinstance(items, list)
         if items:
@@ -407,21 +411,21 @@ class TestResearchAgent:
 
     @pytest.mark.unit
     def test_rss_fetch_bad_url_doesnt_crash(self):
-        from research_agent import _fetch_rss
+        from trading_bot.agents.research_agent import _fetch_rss
         # feedparser swallows errors and returns an empty feed — must not raise
         result = _fetch_rss("https://this-url-does-not-exist-xyz.invalid/feed")
         assert isinstance(result, list)
 
     @pytest.mark.live
     def test_fetch_stock_news(self):
-        from research_agent import _fetch_stock_news
+        from trading_bot.agents.research_agent import _fetch_stock_news
         items = _fetch_stock_news(TEST_SYMBOL)
         assert isinstance(items, list)
         print(f"\n  {TEST_SYMBOL} news items fetched: {len(items)}")
 
     @pytest.mark.live
     def test_full_research_report(self, tmp_path, monkeypatch):
-        from research_agent import run_research_agent
+        from trading_bot.agents.research_agent import run_research_agent
 
         report_file = tmp_path / "research_report.json"
         monkeypatch.setattr(config, "RESEARCH_REPORT_FILE", report_file)
@@ -451,7 +455,7 @@ class TestTradingAgent:
 
     @pytest.mark.unit
     def test_position_sizing_scales_with_atr(self):
-        from trading_agent import _position_size
+        from trading_bot.agents.trading_agent import _position_size
         # Use a cheap stock so shares_by_risk (not the % cap) is the binding constraint.
         # portfolio=$50k, price=$5, MAX_POSITION_PCT=5% → cap = 500 shares
         # atr=0.10 → shares_by_risk = 500/0.10 = 5000 → capped at 500
@@ -481,7 +485,7 @@ class TestTradingAgent:
 
     @pytest.mark.unit
     def test_position_size_capped_by_portfolio_pct(self):
-        from trading_agent import _position_size
+        from trading_bot.agents.trading_agent import _position_size
         portfolio = 100_000.0
         price = 10.0
         atr = 0.01  # tiny ATR would produce huge qty without cap
@@ -491,13 +495,13 @@ class TestTradingAgent:
 
     @pytest.mark.unit
     def test_position_size_minimum_one_share(self):
-        from trading_agent import _position_size
+        from trading_bot.agents.trading_agent import _position_size
         qty = _position_size(portfolio_value=1000.0, price=999.0, atr=0.0)
         assert qty >= 1.0
 
     @pytest.mark.unit
     def test_open_positions_persistence(self, tmp_path, monkeypatch):
-        from trading_agent import save_open_positions, load_open_positions
+        from trading_bot.agents.trading_agent import save_open_positions, load_open_positions
         pos_file = tmp_path / "open_positions.json"
         monkeypatch.setattr(config, "OPEN_POSITIONS_FILE", pos_file)
 
@@ -508,12 +512,12 @@ class TestTradingAgent:
 
     @pytest.mark.unit
     def test_trade_journal_append(self, tmp_path, monkeypatch):
-        from trading_agent import append_trade, load_open_positions
+        from trading_bot.agents.trading_agent import append_trade, load_open_positions
         journal_file = tmp_path / "trade_journal.json"
         journal_file.write_text("[]")
         monkeypatch.setattr(config, "TRADE_JOURNAL_FILE", journal_file)
 
-        from trading_agent import append_trade
+        from trading_bot.agents.trading_agent import append_trade
         append_trade({"type": "BUY", "symbol": "AAPL", "price": 150.0})
         append_trade({"type": "CLOSE", "symbol": "AAPL", "price": 155.0})
 
@@ -526,9 +530,9 @@ class TestTradingAgent:
     @pytest.mark.live
     def test_claude_decision_structure(self, tmp_path, monkeypatch):
         """Claude must return a valid structured decision for a real indicator snapshot."""
-        from trading_agent import _ask_claude
-        from indicator_engine import compute_indicators
-        from alpaca_client import AlpacaClient
+        from trading_bot.agents.trading_agent import _ask_claude
+        from trading_bot.core.indicator_engine import compute_indicators
+        from trading_bot.core.alpaca_client import AlpacaClient
         import anthropic as ant
 
         alpaca = AlpacaClient()
@@ -565,7 +569,7 @@ class TestTradingAgent:
     @pytest.mark.live
     def test_full_trading_cycle_no_orders(self, tmp_path, monkeypatch):
         """Run a full trading cycle but intercept order placement."""
-        from trading_agent import run_trading_cycle
+        from trading_bot.agents.trading_agent import run_trading_cycle
 
         watch_file = tmp_path / "watch_list.txt"
         watch_file.write_text(TEST_SYMBOL)
@@ -581,7 +585,7 @@ class TestTradingAgent:
         orders_placed = []
 
         original_place = None
-        from alpaca_client import AlpacaClient
+        from trading_bot.core.alpaca_client import AlpacaClient
 
         def mock_place(self, symbol, qty, side):
             orders_placed.append({"symbol": symbol, "qty": qty, "side": side})
@@ -641,7 +645,7 @@ class TestLearningAgent:
 
     @pytest.mark.live
     def test_full_learning_cycle(self, sample_trades, tmp_path, monkeypatch):
-        from learning_agent import run_learning_agent
+        from trading_bot.agents.learning_agent import run_learning_agent
 
         journal_file = tmp_path / "trade_journal.json"
         journal_file.write_text(json.dumps(sample_trades))
@@ -684,8 +688,8 @@ class TestEndToEnd:
     @pytest.mark.live
     def test_indicator_pipeline_aapl(self):
         """Pull live bars → compute indicators → verify sane values."""
-        from alpaca_client import AlpacaClient
-        from indicator_engine import compute_indicators
+        from trading_bot.core.alpaca_client import AlpacaClient
+        from trading_bot.core.indicator_engine import compute_indicators
 
         client = AlpacaClient()
         bars = client.get_intraday_bars("AAPL", lookback=100)

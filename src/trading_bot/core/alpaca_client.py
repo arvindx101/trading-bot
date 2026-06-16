@@ -15,7 +15,7 @@ from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest, StockLatestQuoteRequest
 from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
-import config
+from trading_bot import config
 
 logger = logging.getLogger(__name__)
 ET = ZoneInfo("America/New_York")

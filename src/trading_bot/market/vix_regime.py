@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-import config
+from trading_bot import config
 
 logger = logging.getLogger(__name__)
 ET = ZoneInfo("America/New_York")
