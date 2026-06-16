@@ -9,11 +9,12 @@ from alpaca_client import AlpacaClient
 logger = logging.getLogger(__name__)
 
 
-def _score_ticker(symbol: str, client: AlpacaClient) -> float:
+def _score_ticker(symbol: str, client: AlpacaClient) -> tuple[float, float]:
+    """Returns (volatility_score, last_price). last_price is 0.0 on failure."""
     try:
         df = client.get_daily_bars(symbol, days=30)
         if df is None or len(df) < 5:
-            return 0.0
+            return 0.0, 0.0
 
         close = df["close"]
         prev_close = close.shift(1)
@@ -45,10 +46,27 @@ def _score_ticker(symbol: str, client: AlpacaClient) -> float:
             vol_ratio  * 20   * 0.25 +   # scale ratio to roughly same magnitude
             gap_pct    * 0.15
         )
-        return float(score)
+        return float(score), float(close.iloc[-1])
     except Exception as exc:
         logger.warning(f"Volatility score failed for {symbol}: {exc}")
-        return 0.0
+        return 0.0, 0.0
+
+
+def _under_max_price(symbol: str, client: AlpacaClient) -> bool:
+    """Fail-open price check for the no-screening path. Keeps the ticker if the
+    price can't be determined rather than dropping it on a transient error."""
+    if not config.MAX_STOCK_PRICE:
+        return True
+    try:
+        price = client.get_latest_price(symbol)
+        if price > config.MAX_STOCK_PRICE:
+            logger.info(f"  Skipping {symbol}: price ${price:.2f} > "
+                        f"${config.MAX_STOCK_PRICE:.0f} max.")
+            return False
+        return True
+    except Exception as exc:
+        logger.warning(f"Price check failed for {symbol}, keeping it: {exc}")
+        return True
 
 
 def run_volatility_screener() -> list[str]:
@@ -57,6 +75,8 @@ def run_volatility_screener() -> list[str]:
 
     if len(tickers) <= config.MAX_TICKERS_DIRECT:
         logger.info(f"{len(tickers)} tickers ≤ 50 — no screening needed.")
+        client = AlpacaClient()
+        tickers = [t for t in tickers if _under_max_price(t, client)]
         config.DAILY_TRADEABLE_FILE.write_text("\n".join(tickers))
         return tickers
 
@@ -65,8 +85,13 @@ def run_volatility_screener() -> list[str]:
 
     scores: dict[str, float] = {}
     for ticker in tickers:
-        scores[ticker] = _score_ticker(ticker, client)
-        logger.debug(f"  {ticker}: {scores[ticker]:.2f}")
+        score, price = _score_ticker(ticker, client)
+        if config.MAX_STOCK_PRICE and price > config.MAX_STOCK_PRICE:
+            logger.debug(f"  {ticker}: price ${price:.2f} > "
+                         f"${config.MAX_STOCK_PRICE:.0f} max — excluded.")
+            continue
+        scores[ticker] = score
+        logger.debug(f"  {ticker}: {score:.2f}")
 
     top50 = sorted(scores, key=lambda s: scores[s], reverse=True)[:50]
     config.DAILY_TRADEABLE_FILE.write_text("\n".join(top50))

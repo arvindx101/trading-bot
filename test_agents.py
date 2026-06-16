@@ -325,10 +325,12 @@ class TestVolatilityScreener:
     @pytest.mark.live
     def test_scores_real_tickers(self, alpaca):
         from volatility_screener import _score_ticker
-        score = _score_ticker(TEST_SYMBOL, alpaca)
+        score, price = _score_ticker(TEST_SYMBOL, alpaca)
         assert isinstance(score, float)
+        assert isinstance(price, float)
         assert score >= 0
-        print(f"\n  {TEST_SYMBOL} volatility score: {score:.2f}")
+        assert price >= 0
+        print(f"\n  {TEST_SYMBOL} volatility score: {score:.2f} @ ${price:.2f}")
 
     @pytest.mark.live
     def test_top50_selection(self, alpaca, monkeypatch, tmp_path):

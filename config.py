@@ -37,6 +37,8 @@ X_BEARER_TOKEN       = os.getenv("X_BEARER_TOKEN", "")   # requires X Basic API 
 MAX_TICKERS_DIRECT = 50
 WATCH_LIST_MIN = 10
 WATCH_LIST_MAX = 15
+MAX_STOCK_PRICE = 200.0  # Skip tickers priced above this (0 = disabled). Keeps
+                         # positions tradeable on small accounts (e.g. $10k paper).
 
 # Claude API cost controls
 CLAUDE_BATCH_SIZE = 5            # Stocks per batched Claude call in trading cycle
