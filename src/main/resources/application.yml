@@ -17,6 +17,7 @@ bot:
   alpaca-api-key: ${ALPACA_API_KEY:}
   alpaca-secret-key: ${ALPACA_SECRET_KEY:}
   alpaca-paper-url: https://paper-api.alpaca.markets
+  alpaca-data-url: https://data.alpaca.markets
 
   # Anthropic
   anthropic-api-key: ${ANTHROPIC_API_KEY:}

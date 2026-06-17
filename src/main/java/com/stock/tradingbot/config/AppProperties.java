@@ -16,6 +16,7 @@ public record AppProperties(
         String alpacaApiKey,
         String alpacaSecretKey,
         String alpacaPaperUrl,
+        String alpacaDataUrl,
 
         // ── Anthropic ──
         String anthropicApiKey,
