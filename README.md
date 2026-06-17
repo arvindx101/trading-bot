@@ -21,7 +21,8 @@ Each weekday the bot runs a pipeline of cooperating agents on US-Eastern time:
 9:30–15:55  Trading cycle (every 10 min) + Position monitor (every 60 s)
 15:55 Force-close          → flatten all (day-tradeable) positions before the close
 16:15 Learning agent       → Claude reviews the day, tunes indicator weights & params
-every 30 min  Heartbeat    → liveness log; a watchdog restarts a frozen process
+every 30 min  Heartbeat    → portfolio snapshot (equity, day P&L, per-position unrealized P&L);
+                             a watchdog restarts a frozen process
 ```
 
 ### A trading cycle (every 10 minutes)

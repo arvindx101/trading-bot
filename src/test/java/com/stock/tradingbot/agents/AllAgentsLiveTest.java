@@ -10,6 +10,7 @@ import com.stock.tradingbot.core.IndicatorValues;
 import com.stock.tradingbot.market.VixRegime;
 import com.stock.tradingbot.market.VixRegimeData;
 import com.stock.tradingbot.market.VolatilityScreener;
+import com.stock.tradingbot.scheduler.JobScheduler;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
@@ -38,6 +39,7 @@ class AllAgentsLiveTest {
     @Autowired private AlpacaClient alpaca;
     @Autowired private IndicatorEngine engine;
     @Autowired private WeightsStore weights;
+    @Autowired private JobScheduler scheduler;
     @Autowired private AppProperties props;
 
     @Test
@@ -93,6 +95,10 @@ class AllAgentsLiveTest {
         assertThatNoException().isThrownBy(() -> learning.run());
         System.out.printf("6. Learning        → %d closed trades today (tunes weights when > 0)%n",
                 closed.size());
+
+        // 7) Heartbeat — live portfolio progress snapshot (equity, day P&L, unrealized P&L)
+        assertThatNoException().isThrownBy(scheduler::jobHeartbeat);
+        System.out.println("7. Heartbeat       → live portfolio snapshot logged (see above)");
 
         System.out.println("═══════════════════════════════════════════\n");
     }

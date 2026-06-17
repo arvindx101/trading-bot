@@ -6,6 +6,8 @@ import com.stock.tradingbot.agents.ResearchAgent;
 import com.stock.tradingbot.agents.TradingAgent;
 import com.stock.tradingbot.agents.WatchListAgent;
 import com.stock.tradingbot.config.AppProperties;
+import com.stock.tradingbot.core.AlpacaClient;
+import com.stock.tradingbot.core.model.Position;
 import com.stock.tradingbot.market.VixRegime;
 import com.stock.tradingbot.market.VolatilityScreener;
 import com.stock.tradingbot.ops.Watchdog;
@@ -41,12 +43,13 @@ public class JobScheduler {
     private final TradingAgent trading;
     private final LearningAgent learning;
     private final PositionRepository positions;
+    private final AlpacaClient alpaca;
     private final Watchdog watchdog;
 
     public JobScheduler(AppProperties props, BotPaths paths, StateStore store,
                         VolatilityScreener screener, VixRegime vixRegime, WatchListAgent watchList,
                         ResearchAgent research, TradingAgent trading, LearningAgent learning,
-                        PositionRepository positions, Watchdog watchdog) {
+                        PositionRepository positions, AlpacaClient alpaca, Watchdog watchdog) {
         this.props = props;
         this.paths = paths;
         this.store = store;
@@ -57,6 +60,7 @@ public class JobScheduler {
         this.trading = trading;
         this.learning = learning;
         this.positions = positions;
+        this.alpaca = alpaca;
         this.watchdog = watchdog;
     }
 
@@ -129,10 +133,28 @@ public class JobScheduler {
 
     @Scheduled(cron = "0 */30 * * * MON-FRI", zone = Z)
     public void jobHeartbeat() {
+        String now = ZonedDateTime.now(ET).toLocalTime().withNano(0).toString();
         int n = positions.loadOpenPositions().size();
-        log.info("♥ HEARTBEAT — bot alive | {} ET | open positions: {}",
-                ZonedDateTime.now(ET).toLocalTime().withNano(0), n);
+        try {
+            var acct = alpaca.getAccount();
+            double dayPnl = acct.lastEquity() > 0 ? acct.portfolioValue() - acct.lastEquity() : 0.0;
+            java.util.Collection<Position> live = alpaca.getPositions().values();
+            double unrealized = live.stream().mapToDouble(Position::unrealizedPl).sum();
+            log.info("♥ HEARTBEAT {} ET | open: {} | equity ${} | day P&L ${} | unrealized ${}",
+                    now, n, fmt(acct.portfolioValue()), fmt(dayPnl), fmt(unrealized));
+            for (Position p : live) {
+                log.info("    {} {}x @ ${} | mkt ${} | uP&L ${} ({}%)", p.symbol(), (long) p.qty(),
+                        fmt(p.avgEntryPrice()), fmt(p.marketValue()), fmt(p.unrealizedPl()),
+                        fmt(p.unrealizedPlpc() * 100));
+            }
+        } catch (RuntimeException e) {
+            log.info("♥ HEARTBEAT {} ET | open: {} (account snapshot unavailable: {})", now, n, e.getMessage());
+        }
         watchdog.beat();
+    }
+
+    private static String fmt(double v) {
+        return String.format(java.util.Locale.US, "%.2f", v);
     }
 
     List<String> researchWatchList() {
