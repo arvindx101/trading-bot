@@ -128,10 +128,11 @@ The ticker universe to screen is `data/tickers.txt`.
 **Prerequisites:** Java 21 and Maven 3.9 (`java -version`, `mvn -version`).
 
 ```bash
-./scripts/start.sh              # build if needed, run in background; on macOS wraps the bot in
-                                #   caffeinate so the Mac stays awake while it runs
-./scripts/start.sh --logs       # start, then follow trading_bot.log (Ctrl-C stops following, not the bot)
-./scripts/start.sh --debug-logs # start, then follow trading_bot_debug.log (full request/response)
+./scripts/start.sh              # run in background; on macOS wraps the bot in caffeinate so the
+                                #   Mac stays awake. Builds the jar only if it's MISSING (see note).
+./scripts/start.sh --rebuild    # rebuild the jar from source first (use after changing code)
+./scripts/start.sh --logs       # then follow trading_bot.log (Ctrl-C stops following, not the bot)
+./scripts/start.sh --debug-logs # then follow trading_bot_debug.log (full request/response)
 ./scripts/stop.sh               # stop gracefully (SIGTERM → SIGKILL after 2s)
 tail -f trading_bot.log         # watch live output
 
@@ -139,6 +140,10 @@ tail -f trading_bot.log         # watch live output
 mvn -q -DskipTests package
 java -jar target/trading-bot-0.1.0.jar
 ```
+
+> **Note:** `start.sh` does **not** recompile on every start — it reuses an existing
+> `target/trading-bot-0.1.0.jar`. After editing source, run `./scripts/start.sh --rebuild`
+> (or `mvn -q -DskipTests package`) or it will keep running the old build.
 
 The bot runs weekdays only, 9:30 AM–3:55 PM ET; start/stop it yourself (no auto-start).
 At startup it acquires a single-instance lock, validates keys, **reconciles** local state

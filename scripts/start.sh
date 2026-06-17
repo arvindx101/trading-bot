@@ -10,36 +10,50 @@ DEBUG_LOG="$PROJECT_ROOT/trading_bot_debug.log"
 
 usage() {
     cat <<USAGE
-Usage: ./scripts/start.sh [option]
+Usage: ./scripts/start.sh [options]
   (none)         Start the bot in the background. On macOS it runs under caffeinate
                  so the Mac stays awake while the bot is running.
-  -l, --logs     Start, then follow trading_bot.log (Ctrl-C stops following, not the bot).
-  --debug-logs   Start, then follow trading_bot_debug.log (full request/response).
+  -b, --rebuild  Rebuild the jar from source first (use after changing code).
+  -l, --logs     Then follow trading_bot.log (Ctrl-C stops following, not the bot).
+  --debug-logs   Then follow trading_bot_debug.log (full request/response).
   --foreground   Run in the foreground (used by systemd / launchd; no caffeinate).
   -h, --help     Show this help.
+
+Note: by default the jar is built only if missing — an existing jar is reused as-is,
+so run with --rebuild after editing source, or it will keep running the old build.
 USAGE
 }
 
 cd "$PROJECT_ROOT"
 
-case "${1:-}" in
-    -h|--help) usage; exit 0 ;;
-esac
+REBUILD=false
+FOREGROUND=false
+FOLLOW=""
+for arg in "$@"; do
+    case "$arg" in
+        -h|--help)     usage; exit 0 ;;
+        -b|--rebuild)  REBUILD=true ;;
+        --foreground)  FOREGROUND=true ;;
+        -l|--logs)     FOLLOW="$LOG_FILE" ;;
+        --debug-logs)  FOLLOW="$DEBUG_LOG" ;;
+        *)             echo "[start.sh] Unknown option: $arg"; usage; exit 1 ;;
+    esac
+done
 
-# Build the fat jar if it's missing.
-if [ ! -f "$JAR" ]; then
+# Build the fat jar if it's missing, or when --rebuild is requested.
+if [ ! -f "$JAR" ] || [ "$REBUILD" = true ]; then
     echo "[start.sh] Building jar…"
     mvn -q -DskipTests package
 fi
 
 # ── Supervised foreground (systemd / launchd own the process) ──
-if [ "${1:-}" = "--foreground" ]; then
+if [ "$FOREGROUND" = true ]; then
     exec java -jar "$JAR"
 fi
 
 # ── Manual background launch ──
 if pgrep -f "trading-bot-0.1.0\.jar" >/dev/null 2>&1; then
-    echo "[start.sh] Bot already running (PID $(cat "$PID_FILE" 2>/dev/null))."
+    echo "[start.sh] Bot already running (PID $(cat "$PID_FILE" 2>/dev/null)). Use ./scripts/stop.sh to restart."
 else
     # Logback writes trading_bot.log (INFO) + trading_bot_debug.log (DEBUG) directly, so the
     # console is discarded. caffeinate keeps the machine awake for the bot's lifetime so the
@@ -56,13 +70,7 @@ else
 fi
 
 # ── Optionally follow the logs (bot keeps running after Ctrl-C) ──
-case "${1:-}" in
-    -l|--logs)
-        echo "[start.sh] Following $LOG_FILE — Ctrl-C stops following, not the bot."
-        exec tail -f "$LOG_FILE"
-        ;;
-    --debug-logs)
-        echo "[start.sh] Following $DEBUG_LOG — Ctrl-C stops following, not the bot."
-        exec tail -f "$DEBUG_LOG"
-        ;;
-esac
+if [ -n "$FOLLOW" ]; then
+    echo "[start.sh] Following $FOLLOW — Ctrl-C stops following, not the bot."
+    exec tail -f "$FOLLOW"
+fi
