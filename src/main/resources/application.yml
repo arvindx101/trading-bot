@@ -21,6 +21,7 @@ bot:
 
   # Anthropic
   anthropic-api-key: ${ANTHROPIC_API_KEY:}
+  anthropic-base-url: https://api.anthropic.com
   claude-model: claude-sonnet-4-6
 
   # Social (optional)

@@ -20,6 +20,7 @@ public record AppProperties(
 
         // ── Anthropic ──
         String anthropicApiKey,
+        String anthropicBaseUrl,
         String claudeModel,
 
         // ── Social (optional; bot degrades gracefully if unset) ──
