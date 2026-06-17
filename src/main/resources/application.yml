@@ -40,7 +40,6 @@ bot:
 
   # Ticker limits
   max-tickers-direct: 50
-  watch-list-min: 10
   watch-list-max: 15
   max-stock-price: 200.0
 
@@ -68,6 +67,4 @@ bot:
   high-vol-position-mult: 0.5
 
   # Indicator engine
-  bar-timeframe-minutes: 5
   bars-lookback: 100
-  daily-bars-lookback: 30

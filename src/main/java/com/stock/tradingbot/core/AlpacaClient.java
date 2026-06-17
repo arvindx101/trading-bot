@@ -71,14 +71,6 @@ public class AlpacaClient {
         return mapper.convertValue(n, Account.class);
     }
 
-    public double getPortfolioValue() {
-        return getAccount().portfolioValue();
-    }
-
-    public double getBuyingPower() {
-        return getAccount().buyingPower();
-    }
-
     public Map<String, Position> getPositions() {
         JsonNode arr = send(get(tradingBase + "/v2/positions"));
         Map<String, Position> out = new LinkedHashMap<>();
@@ -183,10 +175,6 @@ public class AlpacaClient {
         String id = n.path("id").asText();
         log.info("Order placed: {} {}x {} | id={}", side, fmtQty(qty), symbol, id);
         return id;
-    }
-
-    public JsonNode getOrder(String orderId) {
-        return send(get(tradingBase + "/v2/orders/" + enc(orderId)));
     }
 
     public void closePosition(String symbol) {

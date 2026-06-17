@@ -10,11 +10,6 @@ public record Account(
         @JsonProperty("buying_power") double buyingPower,
         @JsonProperty("last_equity") double lastEquity,
         @JsonProperty("cash") double cash,
-        @JsonProperty("status") String status,
-        @JsonProperty("account_blocked") boolean accountBlocked,
-        @JsonProperty("trading_blocked") boolean tradingBlocked,
-        @JsonProperty("pattern_day_trader") boolean patternDayTrader,
-        @JsonProperty("daytrade_count") int daytradeCount,
         @JsonProperty("multiplier") String multiplier
 ) {
     /** Cash accounts report multiplier "1"; margin accounts "2"/"4". */

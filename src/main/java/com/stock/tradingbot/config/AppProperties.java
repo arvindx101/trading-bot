@@ -36,7 +36,6 @@ public record AppProperties(
 
         // ── Ticker limits ──
         int maxTickersDirect,
-        int watchListMin,
         int watchListMax,
         double maxStockPrice,
 
@@ -64,8 +63,6 @@ public record AppProperties(
         double highVolPositionMult,
 
         // ── Indicator engine ──
-        int barTimeframeMinutes,
-        int barsLookback,
-        int dailyBarsLookback
+        int barsLookback
 ) {
 }

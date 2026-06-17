@@ -8,9 +8,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 public record Position(
         @JsonProperty("symbol") String symbol,
         @JsonProperty("qty") double qty,
-        @JsonProperty("avg_entry_price") double avgEntryPrice,
-        @JsonProperty("market_value") double marketValue,
-        @JsonProperty("current_price") double currentPrice,
-        @JsonProperty("unrealized_pl") double unrealizedPl
+        @JsonProperty("avg_entry_price") double avgEntryPrice
 ) {
 }
