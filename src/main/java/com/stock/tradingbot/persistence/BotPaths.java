@@ -18,8 +18,9 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>{@code BASE_DIR} — project root (operational files; defaults to the working dir).</li>
  *   <li>{@code DATA_DIR} — {@code data/}; persistent state that carries across days.</li>
- *   <li>{@code DAILY_DIR} — {@code data/<YYYY-MM-DD>/}; artifacts regenerated each day.
- *       The run date is fixed at startup (ET), so all jobs in one run share a folder.</li>
+ *   <li>{@code DAILY_DIR} — {@code data/<today ET>/}; artifacts regenerated each day.
+ *       Resolved on access from the current ET date, so a long-running process rolls to a
+ *       new folder automatically at midnight (jobs run 8:45–16:15 ET, far from the boundary).</li>
  * </ul>
  */
 @Component
@@ -30,31 +31,32 @@ public class BotPaths {
 
     private final Path baseDir;
     private final Path dataDir;
-    private final Path dailyDir;
-    private final String runDate;
 
     public BotPaths(@Value("${bot.base-dir:#{systemProperties['user.dir']}}") String baseDir) {
         this.baseDir = Path.of(baseDir).toAbsolutePath().normalize();
         this.dataDir = this.baseDir.resolve("data");
-        this.runDate = LocalDate.now(ET).toString();          // yyyy-MM-dd
-        this.dailyDir = this.dataDir.resolve(runDate);
     }
 
     @PostConstruct
     void createDirs() {
-        try {
-            Files.createDirectories(dataDir);
-            Files.createDirectories(dailyDir);
-            log.info("Paths ready: base={} data={} daily={}", baseDir, dataDir, dailyDir);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Failed to create data directories", e);
-        }
+        dailyDir();   // also creates dataDir + today's folder
+        log.info("Paths ready: base={} data={} daily={}", baseDir, dataDir, dataDir.resolve(runDate()));
     }
 
     public Path baseDir() { return baseDir; }
     public Path dataDir() { return dataDir; }
-    public Path dailyDir() { return dailyDir; }
-    public String runDate() { return runDate; }
+    public String runDate() { return LocalDate.now(ET).toString(); }   // yyyy-MM-dd, current ET date
+
+    /** Today's dated folder (created on demand) — rolls automatically each ET day. */
+    public Path dailyDir() {
+        Path daily = dataDir.resolve(runDate());
+        try {
+            Files.createDirectories(daily);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to create daily directory", e);
+        }
+        return daily;
+    }
 
     // ── Persistent state (carries across trading days) ──
     public Path tickersFile()              { return dataDir.resolve("tickers.txt"); }
@@ -65,10 +67,10 @@ public class BotPaths {
     public Path openPositionsFile()        { return dataDir.resolve("open_positions.json"); }
     public Path tradingParamsFile()        { return dataDir.resolve("trading_params.json"); }
 
-    // ── Daily artifacts (regenerated each day → data/<run date>/) ──
-    public Path dailyTradeableFile() { return dailyDir.resolve("daily_tradeable.txt"); }
-    public Path watchListFile()      { return dailyDir.resolve("watch_list.txt"); }
-    public Path researchReportFile() { return dailyDir.resolve("research_report.json"); }
-    public Path dailyClosedFile()    { return dailyDir.resolve("daily_closed.json"); }
-    public Path vixRegimeFile()      { return dailyDir.resolve("vix_regime.json"); }
+    // ── Daily artifacts (regenerated each day → data/<today ET>/) ──
+    public Path dailyTradeableFile() { return dailyDir().resolve("daily_tradeable.txt"); }
+    public Path watchListFile()      { return dailyDir().resolve("watch_list.txt"); }
+    public Path researchReportFile() { return dailyDir().resolve("research_report.json"); }
+    public Path dailyClosedFile()    { return dailyDir().resolve("daily_closed.json"); }
+    public Path vixRegimeFile()      { return dailyDir().resolve("vix_regime.json"); }
 }
