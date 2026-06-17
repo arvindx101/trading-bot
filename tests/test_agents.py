@@ -9,6 +9,7 @@ Live API tests:   pytest test_agents.py -v -m live
 import json
 import math
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -67,6 +68,39 @@ def live_bars(alpaca):
 @pytest.fixture()
 def synthetic_bars():
     return _synthetic_bars(100)
+
+
+@pytest.fixture()
+def iv_snapshot(synthetic_bars):
+    """A real IndicatorValues computed offline from synthetic bars (no network)."""
+    from trading_bot.core.indicator_engine import compute_indicators
+    iv = compute_indicators(TEST_SYMBOL, synthetic_bars)
+    assert iv is not None
+    return iv
+
+
+class _FakeMessages:
+    def __init__(self, resp, calls):
+        self._resp = resp
+        self._calls = calls
+
+    def create(self, **kwargs):
+        self._calls.append(kwargs)
+        return self._resp
+
+
+class _FakeAI:
+    """Minimal stand-in for anthropic.Anthropic with a scripted response.
+
+    Records every create() kwargs in `.calls` so tests can assert on the
+    request (e.g. max_tokens budget), and returns a response shaped like the
+    Anthropic SDK's (`.content[0].text`, `.stop_reason`).
+    """
+
+    def __init__(self, text: str, stop_reason: str = "end_turn"):
+        self.calls = []
+        resp = SimpleNamespace(content=[SimpleNamespace(text=text)], stop_reason=stop_reason)
+        self.messages = _FakeMessages(resp, self.calls)
 
 
 @pytest.fixture(scope="module")
@@ -509,6 +543,79 @@ class TestTradingAgent:
         assert len(journal) == 2
         assert journal[0]["type"] == "BUY"
         assert journal[1]["type"] == "CLOSE"
+
+    @pytest.mark.unit
+    def test_batch_valid_json_is_parsed(self, iv_snapshot, monkeypatch):
+        """A well-formed batch response is parsed and returned keyed by symbol."""
+        from trading_bot.agents import trading_agent as ta
+        monkeypatch.setattr(ta, "_claude_disabled", False)
+
+        payload = (
+            '{"AAPL":{"action":"BUY","confidence":75,"reasoning":"vwap reclaim on volume",'
+            '"stop_loss_pct":3,"take_profit_pct":5,'
+            '"indicator_signals":{"VWAP":"C","RSI":"N","MACD":"C","BB":"N","EMA":"C","Volume":"C"}}}'
+        )
+        ai = _FakeAI(payload)
+        out = ta._ask_claude_batch(
+            [(TEST_SYMBOL, iv_snapshot, None)], research={}, strategy_memory="", weights={}, ai=ai
+        )
+        assert out[TEST_SYMBOL]["action"] == "BUY"
+        assert out[TEST_SYMBOL]["confidence"] == 75
+        assert out[TEST_SYMBOL]["reasoning"] == "vwap reclaim on volume"
+
+    @pytest.mark.unit
+    def test_batch_truncated_json_defaults_to_hold(self, iv_snapshot, monkeypatch):
+        """Regression: a response truncated at max_tokens must safely fall back to
+        HOLD for every symbol in the batch instead of raising."""
+        from trading_bot.agents import trading_agent as ta
+        monkeypatch.setattr(ta, "_claude_disabled", False)
+
+        # JSON cut off mid-object (what max_tokens truncation produces).
+        truncated = '{"AAPL":{"action":"BUY","confidence":80,"reasoning":"strong breakout sig'
+        ai = _FakeAI(truncated, stop_reason="max_tokens")
+        out = ta._ask_claude_batch(
+            [(TEST_SYMBOL, iv_snapshot, None)], research={}, strategy_memory="", weights={}, ai=ai
+        )
+        assert set(out) == {TEST_SYMBOL}
+        assert out[TEST_SYMBOL]["action"] == "HOLD"
+        assert out[TEST_SYMBOL]["confidence"] == 0
+        assert out[TEST_SYMBOL]["stop_loss_pct"] == config.STOP_LOSS_PCT
+        assert out[TEST_SYMBOL]["take_profit_pct"] == config.TAKE_PROFIT_PCT
+
+    @pytest.mark.unit
+    def test_batch_token_budget_scales_with_batch_size(self, iv_snapshot, monkeypatch):
+        """The fix: max_tokens must be generous enough (100 + 220/stock) that the
+        JSON is not truncated. Assert the request scales with batch size."""
+        from trading_bot.agents import trading_agent as ta
+        monkeypatch.setattr(ta, "_claude_disabled", False)
+
+        ai = _FakeAI('{"AAPL":{"action":"HOLD","confidence":0,"reasoning":"x",'
+                     '"stop_loss_pct":3,"take_profit_pct":5,"indicator_signals":{}},'
+                     '"MSFT":{"action":"HOLD","confidence":0,"reasoning":"x",'
+                     '"stop_loss_pct":3,"take_profit_pct":5,"indicator_signals":{}}}')
+        batch = [("AAPL", iv_snapshot, None), ("MSFT", iv_snapshot, None)]
+        ta._ask_claude_batch(batch, research={}, strategy_memory="", weights={}, ai=ai)
+
+        assert ai.calls, "expected exactly one Claude request"
+        assert ai.calls[0]["max_tokens"] == 100 + 220 * len(batch)
+
+    @pytest.mark.unit
+    def test_batch_handles_markdown_fenced_json(self, iv_snapshot, monkeypatch):
+        """JSON wrapped in ```json fences is still extracted and parsed."""
+        from trading_bot.agents import trading_agent as ta
+        monkeypatch.setattr(ta, "_claude_disabled", False)
+
+        fenced = (
+            "```json\n"
+            '{"AAPL":{"action":"CLOSE","confidence":60,"reasoning":"thesis broken",'
+            '"stop_loss_pct":3,"take_profit_pct":5,"indicator_signals":{}}}\n'
+            "```"
+        )
+        ai = _FakeAI(fenced)
+        out = ta._ask_claude_batch(
+            [(TEST_SYMBOL, iv_snapshot, None)], research={}, strategy_memory="", weights={}, ai=ai
+        )
+        assert out[TEST_SYMBOL]["action"] == "CLOSE"
 
     @pytest.mark.live
     def test_claude_decision_structure(self, tmp_path, monkeypatch):

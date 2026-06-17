@@ -223,6 +223,7 @@ def _ask_claude_batch(
             "type": "text",
             "text": (
                 "Intraday trader. Output JSON only — no prose outside the JSON.\n"
+                "Return compact single-line JSON (no newlines or extra whitespace).\n"
                 "Override technicals when sentiment strongly contradicts. Capital preservation first.\n"
                 f"Indicator weights: {json.dumps(weights)}"
             ),
@@ -241,7 +242,10 @@ def _ask_claude_batch(
     try:
         response = ai.messages.create(
             model=config.CLAUDE_MODEL,
-            max_tokens=150 * len(batch),
+            # ~85 tokens/stock minified, but Sonnet often pretty-prints (~2x); budget
+            # generously so the JSON is never truncated mid-object (the old 150/stock
+            # cut off 5-stock batches → JSONDecodeError → silent HOLD-for-all).
+            max_tokens=100 + 220 * len(batch),
             system=system_blocks,
             messages=[{"role": "user", "content": user_msg}],
         )
@@ -265,10 +269,15 @@ def _ask_claude_batch(
     if match:
         try:
             return json.loads(match.group())
-        except json.JSONDecodeError:
-            pass
+        except json.JSONDecodeError as exc:
+            logger.warning(f"Claude JSON decode failed for batch {symbols}: {exc}")
 
-    logger.warning(f"Claude JSON parse error for batch {symbols} — defaulting to HOLD")
+    # stop_reason="max_tokens" means the JSON was truncated — bump max_tokens.
+    logger.warning(
+        f"Claude JSON parse error for batch {symbols} "
+        f"(stop_reason={response.stop_reason}) — defaulting to HOLD. "
+        f"Raw response: {text[:600]!r}"
+    )
     return {sym: _default_hold(sym) for sym in symbols}
 
 
