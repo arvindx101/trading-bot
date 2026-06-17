@@ -1,0 +1,69 @@
+# Java Migration — Progress Checklist
+
+Restartable log of the Python→Java/Spring migration on branch `java-migration`.
+Each phase: build + tests green, then committed. If a phase breaks, restart from the
+last ✅ commit listed here.
+
+Plan: `docs/java_migration_plan.md` · Swing spec: `docs/small_account_swing.md`
+
+## Conventions / decisions made during the build
+- **Direct REST over JDK `HttpClient`** for Alpaca and Anthropic instead of the third-party
+  SDKs. Rationale: stable, well-documented HTTP endpoints; full control to match the Python
+  behavior exactly; no servlet container pulled in; verifiable live with the real keys.
+  (Deviation from the plan's "alpaca-java / anthropic-java" — functionality is identical.)
+- Non-web Spring Boot app; `@Scheduled` replaces APScheduler.
+- Secrets load from the existing repo-root `.env` via spring-dotenv.
+- Tests tagged `live` are excluded by default; run with `mvn test -Plive`.
+
+## Phases
+
+- [x] **Phase 0 — Skeleton** · commit `ec92b77`
+  - pom.xml (Spring Boot 3.3.5, Java 21), Jackson, spring-dotenv
+  - `TradingBotApplication` (non-web, `@EnableScheduling`)
+  - `AppProperties` record ← all `config.py` constants, bound from `application.yml`
+  - `Heartbeat` placeholder `@Scheduled`
+  - Smoke test: context loads + config binds
+- [x] **Phase 1 — Persistence** · commit `07d87ac`
+  - `BotPaths` (data/ + data/<run-date>/ layout, all file paths)
+  - `StateStore` (Jackson JSON r/w pretty indent=2, text/line helpers)
+  - `JacksonConfig` (explicit ObjectMapper bean + JavaTimeModule)
+  - 6 unit tests
+- [x] **Phase 2 — Alpaca client** · commit `1791561`
+  - `AlpacaClient` (JDK HttpClient): account, positions, latest price, intraday/daily
+    bars (paginated, IEX), market + bracket orders, close/cancel
+  - Models: `Account`, `Position`, `Bar`, `BracketOrderResult`, `AlpacaException`
+  - `bot.alpaca-data-url` config; surefire `live` tag exclusion + `-Plive` profile
+  - 3 unit tests + live smoke (verified live: $10k paper acct — note: **margin** acct, 4× BP)
+- [x] **Phase 3 — Indicator engine** · commit `cf21c93`
+  - `IndicatorEngine` + `IndicatorValues` (snake_case JSON). Hand-ported pandas math
+    (ewm adjust true/false + NaN/min_periods, rolling mean/std ddof=1/min/max, VWAP+bands,
+    RSI, MACD, Bollinger, EMA, ATR, stochastic, OBV, daily-vol stats, composite).
+  - **Chose hand-port over ta4j** (ta4j formulas differ from pandas → would break parity).
+  - `scripts/gen_indicator_fixtures.py` dumps Python reference; `IndicatorEngineParityTest`
+    asserts all 30 fields match bit-for-bit (composite -28.12/SELL confirmed).
+- [x] **Phase 4 — Claude client** · commit `caab5b3`
+  - `ClaudeClient.create(...)` → Anthropic `/v1/messages` REST, cached system blocks,
+    returns text + stop_reason; `ClaudeApiException` carries HTTP status
+  - `bot.anthropic-base-url` config; 3 unit + live smoke (replied "PONG")
+- [x] **Phase 5 — Market agents** · commit `d1fa48c`
+  - `VixRegime` (Yahoo fetch + classify → vix_regime.json), `VixRegimeData`
+  - `VolatilityScreener` (composite score + max-price filter; parity-tested vs Python)
+  - `TradingParamsStore` (config defaults + learned trading_params.json)
+  - screener parity unit test + live VIX (NORMAL, VIX 16.41)
+- [x] **Phase 6 — Watch list + research agents** · commit `61d4ad7`
+  - `JsonExtract` (LLM JSON object/array extraction)
+  - `WatchListAgent` (score → Claude pick 10-15 → fallback → watch_list.txt)
+  - `ResearchAgent` (RSS via Rome, Reddit JSON, StockTwits, optional X → Claude sentiment
+    → research_report.json, incremental, graceful degradation); rome 2.1.0 dep
+  - JsonExtract unit + live smoke (AAPL scored; research NEUTRAL/45 real summary)
+- [x] **Phase 7 — Trading + learning agents** · commit `a3533b6`
+  - Stores: `WeightsStore`, `PositionRepository` (close lock + daily-closed), `TradeJournal`
+  - `TradingAgent`: sizing, stock-block, batched Claude decisions (truncation-safe + circuit
+    breaker), two-layer position monitor, bracket entries, EOD force-close
+  - `LearningAgent`: Claude analysis → weight/param updates + perf log + memory rewrite
+  - 5 unit tests (sizing, batch valid/truncated/budget, close record)
+- [ ] **Phase 8 — Scheduler & ops** (ET cron jobs, single-instance, reconcile, watchdog)
+- [ ] **Phase 9 — Backtest runner**
+- [ ] **Phase 10 — Test parity & CI**
+- [ ] **Phase 11 — Cutover** (remove Python; update docs/deploy)
+- [ ] **Phase B1–B8 — Swing / cash-account feature** (see swing spec)
