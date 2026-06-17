@@ -62,7 +62,12 @@ Plan: `docs/java_migration_plan.md` · Swing spec: `docs/small_account_swing.md`
     breaker), two-layer position monitor, bracket entries, EOD force-close
   - `LearningAgent`: Claude analysis → weight/param updates + perf log + memory rewrite
   - 5 unit tests (sizing, batch valid/truncated/budget, close record)
-- [ ] **Phase 8 — Scheduler & ops** (ET cron jobs, single-instance, reconcile, watchdog)
+- [x] **Phase 8 — Scheduler & ops** · commit `39bfab1`
+  - `JobScheduler` (Spring @Scheduled ET cron, full schedule + window guard)
+  - `SchedulingConfig` (@EnableScheduling, gated off in tests)
+  - `StartupRunner` (lock, key check, watchdog, reconcile 3-case, catch-up)
+  - `SingleInstanceLock` + `Watchdog`; tests disable scheduling/startup
+  - **Verified live: full jar boot — reconcile 0 positions in sync, bot live**
 - [ ] **Phase 9 — Backtest runner**
 - [ ] **Phase 10 — Test parity & CI**
 - [ ] **Phase 11 — Cutover** (remove Python; update docs/deploy)
