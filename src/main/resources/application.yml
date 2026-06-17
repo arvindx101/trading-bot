@@ -31,10 +31,7 @@ bot:
   anthropic-base-url: https://api.anthropic.com
   claude-model: claude-sonnet-4-6
 
-  # Social (optional)
-  reddit-client-id: ${REDDIT_CLIENT_ID:}
-  reddit-client-secret: ${REDDIT_CLIENT_SECRET:}
-  reddit-user-agent: ${REDDIT_USER_AGENT:TradingBot/1.0}
+  # Social (optional) — Reddit uses the public API (no credentials)
   x-bearer-token: ${X_BEARER_TOKEN:}
 
   # Ticker limits

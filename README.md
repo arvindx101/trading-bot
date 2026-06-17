@@ -93,8 +93,10 @@ cp .env.example .env   # then fill in your keys
 |---|---|
 | `ALPACA_API_KEY` / `ALPACA_SECRET_KEY` | **Required** — Alpaca trading + market data |
 | `ANTHROPIC_API_KEY` | **Required** — Claude (all four agents) |
-| `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` / `REDDIT_USER_AGENT` | Optional — Reddit sentiment (degrades gracefully) |
 | `X_BEARER_TOKEN` | Optional — X/Twitter sentiment (needs paid X API) |
+
+Reddit sentiment needs **no credentials** — the research agent reads Reddit's public
+`search.json`. All sentiment sources degrade gracefully if unavailable.
 
 Tunable behavior lives in **`src/main/resources/application.yml`** (prefix `bot`):
 

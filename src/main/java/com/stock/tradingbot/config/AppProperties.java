@@ -31,9 +31,7 @@ public record AppProperties(
         String claudeModel,
 
         // ── Social (optional; bot degrades gracefully if unset) ──
-        String redditClientId,
-        String redditClientSecret,
-        String redditUserAgent,
+        // Reddit needs no credentials — the research agent uses Reddit's public search.json.
         String xBearerToken,
 
         // ── Ticker limits ──
