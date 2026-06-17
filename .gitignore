@@ -1,35 +1,21 @@
 # ── Secrets ───────────────────────────────────────────────────────────────────
 .env
 
-# ── Python ────────────────────────────────────────────────────────────────────
-.venv/
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.pytest_cache/
-
-# ── Packaging build artifacts ────────────────────────────────────────────────
-*.egg-info/
-build/
-dist/
-
 # ── Java / Maven ──────────────────────────────────────────────────────────────
 target/
 *.class
 
-# ── Runtime state (generated each trading day) ────────────────────────────────
+# ── Runtime state ─────────────────────────────────────────────────────────────
 trading_bot.pid
 trading_bot.lock
 trading_bot.log
-launchd_stdout.log
-launchd_stderr.log
 
-# ── Live trading state (personal data, not for sharing) ──────────────────────
+# ── Live trading state (personal data, not for sharing) ───────────────────────
 open_positions.json
 trade_journal.json
 daily_closed.json
 research_report.json
+cash_ledger.json
 
 # ── Daily generated files (rebuilt at startup) ────────────────────────────────
 watch_list.txt
@@ -43,8 +29,7 @@ data/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/
 backtest_trades.csv
 backtest_equity.json
 
-# ── Claude Code project files ─────────────────────────────────────────────────
+# ── Tooling / OS ──────────────────────────────────────────────────────────────
 .claude/
-
-# ── macOS ─────────────────────────────────────────────────────────────────────
+.idea/
 .DS_Store

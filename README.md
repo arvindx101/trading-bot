@@ -1,0 +1,204 @@
+# AI Intraday Trading Bot
+
+A multi-agent, adaptive **intraday day-trading bot** for US equities. It trades **Alpaca
+paper** (or live) and uses **Claude** for stock selection, sentiment, trade decisions, and
+post-market learning. Java 21 / Spring Boot.
+
+> ⚠️ **Educational / paper-trading project.** Trading is risky; this is not financial advice.
+> Live trading is off by default. See **Risk & account rules** below (PDT, settlement).
+
+---
+
+## How it works
+
+Each weekday the bot runs a pipeline of cooperating agents on US-Eastern time:
+
+```
+8:45  Volatility screener  → rank the ticker universe, write the day's tradeable list
+8:55  VIX regime           → classify NORMAL / HIGH_VOL / CRISIS (Yahoo VIX + SPY)
+9:00  Watch-list agent     → Claude picks 10–15 stocks to focus on
+9:15  Research agent       → news (RSS) + Reddit + StockTwits → Claude sentiment per ticker
+9:30–15:55  Trading cycle (every 10 min) + Position monitor (every 60 s)
+15:55 Force-close          → flatten all (day-tradeable) positions before the close
+16:15 Learning agent       → Claude reviews the day, tunes indicator weights & params
+every 30 min  Heartbeat    → liveness log; a watchdog restarts a frozen process
+```
+
+### A trading cycle (every 10 minutes)
+
+1. Fetch ~100 bars of 5-minute data per watch-list symbol from Alpaca.
+2. **Compute indicators** — VWAP + bands, RSI, MACD, Bollinger, EMA 9/21, ATR, volume ratio,
+   stochastic, OBV — and a **composite score** in `[-100, +100]` weighted by learned
+   per-indicator weights.
+3. Only stocks with **no open position and composite > 15** are sent to Claude (batched, to
+   save tokens). Open positions are left to their bracket orders + the monitor.
+4. **Claude returns** `{ action: BUY/HOLD/CLOSE, confidence, stop_loss_pct, take_profit_pct,
+   reasoning }`. Sentiment can override technicals.
+5. On **BUY** (subject to filters): size the position, place a **bracket order** (entry +
+   server-side stop-loss + take-profit), and record it.
+6. The **position monitor** (every 60 s) is a safety net: it reconciles bracket fills and
+   force-closes anything that breaches its stop/target between cycles.
+7. At **3:55 PM** everything is flattened — the bot never holds overnight (except cash-mode
+   swing positions, below).
+
+### Entry filters
+
+A BUY only fires when **all** hold: inside the entry window (10:00 AM–3:00 PM ET),
+`RSI ≤ rsi-buy-max` (tightened in high-vol regimes), `VWAP slope ≥ vwap-slope-min`
+(no downtrends), not already closed today, and enough buying power. A **3% daily-loss
+circuit breaker** halts new entries; **CRISIS** regime halts them entirely and **HIGH_VOL**
+halves position size.
+
+### Position sizing
+
+Risk-based: `shares = portfolio × 0.5% / ATR_per_share`, capped at `portfolio × 5% / price`,
+×0.5 in HIGH_VOL/CRISIS. Whole shares only (bracket orders require it).
+
+### Learning loop
+
+After the close, Claude reviews the day's closed trades and adjusts **indicator weights**
+(max ±5 each/day, renormalized to sum 100) and **trading params** (entry hours, RSI/VWAP
+thresholds, vol multipliers), persisted to `data/`. A freeform `strategy_memory.md` is also
+rewritten and fed back into the agents as context.
+
+---
+
+## Small cash-account / swing mode
+
+Enable with `account-mode: cash`. This makes the bot safe on a **small US cash account** by
+never committing a **good-faith violation** (selling stock bought with unsettled proceeds
+before they settle T+1):
+
+- A **settlement ledger** (`data/cash_ledger.json`) tracks settled cash + pending T+1 lots.
+- A buy funded entirely by **settled** cash is *day-tradeable* (normal bracket, flattened EOD).
+- A buy that taps **unsettled** proceeds is *swing-locked*: it's only opened on a
+  high-conviction signal, held overnight, and **cannot be sold until its funds settle**
+  (a sell-guard enforces this on every exit path).
+- Swing positions use a plain market entry (a protective stop that could fill the same day
+  would itself be a violation) and are managed in-process once sellable.
+
+> This is opt-in. The default `standard` mode is the classic intraday day-trader.
+
+---
+
+## Configuration
+
+All secrets come from a repo-root **`.env`** (loaded automatically). Copy the template:
+
+```bash
+cp .env.example .env   # then fill in your keys
+```
+
+| `.env` key | Purpose |
+|---|---|
+| `ALPACA_API_KEY` / `ALPACA_SECRET_KEY` | **Required** — Alpaca trading + market data |
+| `ANTHROPIC_API_KEY` | **Required** — Claude (all four agents) |
+| `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` / `REDDIT_USER_AGENT` | Optional — Reddit sentiment (degrades gracefully) |
+| `X_BEARER_TOKEN` | Optional — X/Twitter sentiment (needs paid X API) |
+
+Tunable behavior lives in **`src/main/resources/application.yml`** (prefix `bot`):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `live-trading` | `false` | `true` → real-money endpoint (paper otherwise) |
+| `account-mode` | `standard` | `cash` enables swing/settlement logic |
+| `claude-model` | `claude-sonnet-4-6` | Model for all agents |
+| `max-position-pct` | `0.05` | Max 5% of portfolio per position |
+| `risk-per-trade-pct` | `0.005` | 0.5% ATR-based risk sizing |
+| `stop-loss-pct` / `take-profit-pct` | `4.0` / `5.0` | Defaults (Claude may override) |
+| `max-daily-loss-pct` | `0.03` | Daily-loss circuit breaker |
+| `entry-start-hour` / `entry-end-hour` | `10` / `15` | New-entry window (ET) |
+| `rsi-buy-max` / `rsi-buy-max-high-vol` | `75` / `65` | Overbought gate (regime-aware) |
+| `vwap-slope-min` | `-0.3` | Skip BUY if VWAP trending down |
+| `high-vol-position-mult` | `0.5` | Size multiplier in HIGH_VOL/CRISIS |
+| `composite-score-threshold` | `15` | Min composite to consult Claude |
+| `claude-batch-size` | `5` | Stocks per batched Claude call |
+| `max-stock-price` | `200` | Skip pricier tickers (small-account friendly) |
+| `swing-min-composite` / `swing-min-confidence` | `40` / `70` | Conviction bar for cash-mode swing entries |
+
+The ticker universe to screen is `data/tickers.txt`.
+
+---
+
+## Running
+
+**Prerequisites:** Java 21 and Maven 3.9 (`java -version`, `mvn -version`).
+
+```bash
+./scripts/start.sh        # build the jar if needed, run in background, log to trading_bot.log
+./scripts/stop.sh         # stop gracefully (SIGTERM → SIGKILL after 2s)
+tail -f trading_bot.log   # watch live output
+
+# or run the jar directly:
+mvn -q -DskipTests package
+java -jar target/trading-bot-0.1.0.jar
+```
+
+The bot runs weekdays only, 9:30 AM–3:55 PM ET; start/stop it yourself (no auto-start).
+At startup it acquires a single-instance lock, validates keys, **reconciles** local state
+against Alpaca, and runs any **missed pre-market agents**.
+
+### Testing & backtesting
+
+```bash
+mvn -B test                                                      # unit tests
+mvn -B test -Plive                                               # live tests (need real keys)
+java -jar target/trading-bot-0.1.0.jar --spring.profiles.active=backtest   # 7-day backtest
+```
+
+The backtest replays 5-minute bars with the same indicator/composite logic (no Claude),
+writing `backtest_trades.csv` and `backtest_equity.json`.
+
+---
+
+## Deployment (always-on)
+
+A laptop that sleeps will pause the scheduler. For real use, run on an always-on host:
+
+```bash
+bash scripts/server_setup.sh <git-repo-url>   # Ubuntu: installs JDK 21 + Maven, builds, installs systemd unit
+sudo systemctl start trading-bot
+```
+
+`deploy/trading-bot.service` runs the jar with auto-restart and logs to `trading_bot.log`.
+
+---
+
+## State / persistence (`data/`)
+
+**Persistent** (carries across days): `open_positions.json`, `trade_journal.json`,
+`indicator_weights.json`, `trading_params.json`, `strategy_memory.md`,
+`indicator_performance_log.md`, `tickers.txt`, and (cash mode) `cash_ledger.json`.
+**Daily artifacts** regenerated under `data/<YYYY-MM-DD>/`: `daily_tradeable.txt`,
+`watch_list.txt`, `vix_regime.json`, `research_report.json`, `daily_closed.json`.
+
+---
+
+## Project layout
+
+```
+src/main/java/com/stock/tradingbot/
+  config/   AppProperties (config), JacksonConfig
+  core/     AlpacaClient (REST), IndicatorEngine + IndicatorValues, models
+  llm/      ClaudeClient (Messages API), JsonExtract
+  market/   VixRegime, VolatilityScreener, TradingParamsStore, SettlementLedger, MarketCalendar
+  agents/   TradingAgent, ResearchAgent, WatchListAgent, LearningAgent, stores
+  persistence/ BotPaths, StateStore
+  scheduler/   JobScheduler (@Scheduled), StartupRunner, SchedulingConfig
+  ops/      SingleInstanceLock, Watchdog
+  backtest/ BacktestRunner
+scripts/  start.sh, stop.sh, server_setup.sh
+deploy/   trading-bot.service
+data/     runtime state
+```
+
+---
+
+## Risk & account rules
+
+- **Pattern Day Trader (PDT):** a US **margin** account under **$25,000** is limited to 3 day
+  trades per rolling 5 business days — this bot blows past that. Day-trade freely only with
+  ≥ $25k margin equity, or use a **cash account** + `account-mode: cash` (no PDT, but T+1
+  settlement limits how fast capital recycles).
+- **Live trading is off by default.** Flip `live-trading: true` only when you understand the
+  above and have verified everything on paper.
