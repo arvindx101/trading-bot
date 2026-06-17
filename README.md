@@ -128,9 +128,12 @@ The ticker universe to screen is `data/tickers.txt`.
 **Prerequisites:** Java 21 and Maven 3.9 (`java -version`, `mvn -version`).
 
 ```bash
-./scripts/start.sh        # build the jar if needed, run in background, log to trading_bot.log
-./scripts/stop.sh         # stop gracefully (SIGTERM → SIGKILL after 2s)
-tail -f trading_bot.log   # watch live output
+./scripts/start.sh              # build if needed, run in background; on macOS wraps the bot in
+                                #   caffeinate so the Mac stays awake while it runs
+./scripts/start.sh --logs       # start, then follow trading_bot.log (Ctrl-C stops following, not the bot)
+./scripts/start.sh --debug-logs # start, then follow trading_bot_debug.log (full request/response)
+./scripts/stop.sh               # stop gracefully (SIGTERM → SIGKILL after 2s)
+tail -f trading_bot.log         # watch live output
 
 # or run the jar directly:
 mvn -q -DskipTests package
