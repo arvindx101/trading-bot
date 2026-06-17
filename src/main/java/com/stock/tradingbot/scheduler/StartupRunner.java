@@ -78,6 +78,21 @@ public class StartupRunner implements ApplicationRunner {
             System.exit(1);
         }
 
+        if ("cash".equalsIgnoreCase(props.accountMode())) {
+            try {
+                var acct = alpaca.getAccount();
+                if (!acct.isCashAccount()) {
+                    log.warn("account-mode=cash but Alpaca reports a MARGIN account (multiplier={}). "
+                            + "Swing/GFV logic assumes a cash account — verify your account type.",
+                            acct.multiplier());
+                } else {
+                    log.info("Cash-account swing mode active (multiplier=1).");
+                }
+            } catch (RuntimeException e) {
+                log.warn("Could not verify account type: {}", e.getMessage());
+            }
+        }
+
         watchdog.start();
         reconcilePositions();
         catchupMissedAgents();

@@ -12,9 +12,11 @@ import com.stock.tradingbot.llm.ClaudeApiException;
 import com.stock.tradingbot.llm.ClaudeClient;
 import com.stock.tradingbot.llm.ClaudeClient.SystemBlock;
 import com.stock.tradingbot.llm.JsonExtract;
+import com.stock.tradingbot.market.SettlementLedger;
 import com.stock.tradingbot.market.TradingParamsStore;
 import com.stock.tradingbot.market.VixRegime;
 import com.stock.tradingbot.market.VixRegimeData;
+import java.time.LocalDate;
 import com.stock.tradingbot.persistence.BotPaths;
 import com.stock.tradingbot.persistence.StateStore;
 import java.math.BigDecimal;
@@ -55,6 +57,7 @@ public class TradingAgent {
     private final WeightsStore weightsStore;
     private final PositionRepository positions;
     private final TradeJournal journal;
+    private final SettlementLedger ledger;
     private final ObjectMapper mapper;
 
     // Circuit breaker: set on a hard Claude API error so we stop hammering a dead API.
@@ -64,7 +67,8 @@ public class TradingAgent {
     public TradingAgent(AppProperties props, BotPaths paths, StateStore store, AlpacaClient alpaca,
                         ClaudeClient claude, IndicatorEngine engine, VixRegime vixRegime,
                         TradingParamsStore tradingParams, WeightsStore weightsStore,
-                        PositionRepository positions, TradeJournal journal, ObjectMapper mapper) {
+                        PositionRepository positions, TradeJournal journal, SettlementLedger ledger,
+                        ObjectMapper mapper) {
         this.props = props;
         this.paths = paths;
         this.store = store;
@@ -76,7 +80,36 @@ public class TradingAgent {
         this.weightsStore = weightsStore;
         this.positions = positions;
         this.journal = journal;
+        this.ledger = ledger;
         this.mapper = mapper;
+    }
+
+    private boolean cashMode() {
+        return "cash".equalsIgnoreCase(props.accountMode());
+    }
+
+    /**
+     * GFV firewall: in cash mode a SWING_LOCKED position (bought with unsettled funds) cannot
+     * be sold before its settle date. Returns true when the position may legally be sold today.
+     */
+    boolean canSell(Map<String, Object> pos, LocalDate today) {
+        if (!cashMode()) {
+            return true;
+        }
+        if (!"SWING_LOCKED".equals(pos.get("funding_type"))) {
+            return true;
+        }
+        Object after = pos.get("sell_after_date");
+        if (after == null) {
+            return true;
+        }
+        return !today.isBefore(LocalDate.parse(after.toString()));
+    }
+
+    private void recordSettlementSale(double proceeds) {
+        if (cashMode()) {
+            ledger.recordSell(proceeds, LocalDate.now(ET));
+        }
     }
 
     /** A stock queued for a Claude decision. */
@@ -237,6 +270,11 @@ public class TradingAgent {
                 log.debug("closePosition: {} already closed by concurrent thread — skip.", symbol);
                 return;
             }
+            if (!canSell(disk.get(symbol), LocalDate.now(ET))) {
+                log.info("DEFER close {} — unsettled funds, sellable on {} (GFV guard).",
+                        symbol, disk.get(symbol).get("sell_after_date"));
+                return;     // hold the position; selling now would be a good-faith violation
+            }
             pos = disk.remove(symbol);
             openPositions.remove(symbol);
             positions.saveOpenPositions(disk);
@@ -245,6 +283,7 @@ public class TradingAgent {
         }
 
         alpaca.closePosition(symbol);
+        recordSettlementSale(currentPrice * num(pos.get("qty")));
         Map<String, Object> record = journal.buildCloseRecord(
                 symbol, pos, currentPrice, reason, OffsetDateTime.now(ET).toString(), iv);
         journal.append(record);
@@ -305,6 +344,7 @@ public class TradingAgent {
                     reason = "bracket_filled_unknown_leg";
                     exitPrice = currentPrice;
                 }
+                recordSettlementSale(exitPrice * num(pos.get("qty")));
                 Map<String, Object> record = journal.buildCloseRecord(symbol, pos, exitPrice, reason, now, null);
                 journal.append(record);
                 positions.recordDailyClosed(symbol);
@@ -348,6 +388,11 @@ public class TradingAgent {
         var account = alpaca.getAccount();
         double portfolioValue = account.portfolioValue();
         double buyingPower = account.buyingPower();
+
+        if (cashMode()) {
+            ledger.initIfAbsent(account.cash());
+            ledger.rollMatured(LocalDate.now(ET));
+        }
 
         double lastEquity = account.lastEquity();
         double dailyPnlPct = lastEquity != 0 ? (portfolioValue - lastEquity) / lastEquity * 100 : 0;
@@ -471,26 +516,68 @@ public class TradingAgent {
                             ? num(decision.get("stop_loss_pct")) : props.stopLossPct();
                     double tpPct = decision.get("take_profit_pct") != null
                             ? num(decision.get("take_profit_pct")) : props.takeProfitPct();
+                    double cost = iv.currentPrice() * qty;
 
-                    BracketOrderResult order = alpaca.placeBracketOrder(
-                            symbol, qty, iv.currentPrice(), slPct, tpPct);
+                    // Cash-mode funding classification + conviction gate (small-account swing).
+                    String fundingType = "DAY_TRADEABLE";
+                    String sellAfter = null;
+                    if (cashMode()) {
+                        double settled = ledger.settled();
+                        if (cost > settled + ledger.unsettled()) {
+                            log.info("SKIP {} — insufficient cash (need ${}, have ${} settled+unsettled).",
+                                    symbol, round(cost, 2), round(settled + ledger.unsettled(), 2));
+                            continue;
+                        }
+                        if (cost > settled) {   // would tap unsettled proceeds → swing
+                            double conf = num(decision.getOrDefault("confidence", 0));
+                            if (iv.compositeScore() < props.swingMinComposite() || conf < props.swingMinConfidence()) {
+                                log.info("SKIP {} — swing entry needs composite>={}/confidence>={} (got {}/{}).",
+                                        symbol, props.swingMinComposite(), props.swingMinConfidence(),
+                                        iv.compositeScore(), conf);
+                                continue;
+                            }
+                        }
+                        LocalDate after = ledger.recordBuy(cost);
+                        if (after != null) {
+                            fundingType = "SWING_LOCKED";
+                            sellAfter = after.toString();
+                        }
+                    }
+
+                    // SWING_LOCKED can't carry a protective sell order pre-settlement (would GFV) →
+                    // plain market buy, monitored in-process; otherwise a server-side bracket.
+                    double slPrice;
+                    double tpPrice;
+                    String orderId;
+                    if ("SWING_LOCKED".equals(fundingType)) {
+                        orderId = alpaca.placeMarketOrder(symbol, qty, "BUY");
+                        slPrice = round(iv.currentPrice() * (1 - slPct / 100), 2);
+                        tpPrice = round(iv.currentPrice() * (1 + tpPct / 100), 2);
+                    } else {
+                        BracketOrderResult order = alpaca.placeBracketOrder(symbol, qty, iv.currentPrice(), slPct, tpPct);
+                        orderId = order.id();
+                        slPrice = order.stopLossPrice();
+                        tpPrice = order.takeProfitPrice();
+                    }
 
                     Map<String, Object> pos = new LinkedHashMap<>();
                     pos.put("entry_price", iv.currentPrice());
                     pos.put("qty", qty);
                     pos.put("stop_loss_pct", slPct);
                     pos.put("take_profit_pct", tpPct);
-                    pos.put("stop_loss_price", order.stopLossPrice());
-                    pos.put("take_profit_price", order.takeProfitPrice());
+                    pos.put("stop_loss_price", slPrice);
+                    pos.put("take_profit_price", tpPrice);
                     pos.put("entry_time", now.toOffsetDateTime().toString());
                     pos.put("entry_composite_score", iv.compositeScore());
                     pos.put("entry_indicators", mapper.convertValue(iv, Map.class));
                     pos.put("entry_sentiment_score", sentiment(research, symbol));
                     pos.put("claude_reasoning", decision.getOrDefault("reasoning", ""));
                     pos.put("indicator_signals", decision.getOrDefault("indicator_signals", Map.of()));
-                    pos.put("order_id", order.id());
+                    pos.put("order_id", orderId);
+                    pos.put("funding_type", fundingType);
+                    pos.put("sell_after_date", sellAfter);
                     openPositions.put(symbol, pos);
-                    buyingPower -= iv.currentPrice() * qty;
+                    buyingPower -= cost;
 
                     Map<String, Object> trade = new LinkedHashMap<>();
                     trade.put("type", "BUY");
@@ -506,16 +593,17 @@ public class TradingAgent {
                     trade.put("indicator_signals", decision.getOrDefault("indicator_signals", Map.of()));
                     trade.put("stop_loss_pct", slPct);
                     trade.put("take_profit_pct", tpPct);
-                    trade.put("stop_loss_price", order.stopLossPrice());
-                    trade.put("take_profit_price", order.takeProfitPrice());
+                    trade.put("stop_loss_price", slPrice);
+                    trade.put("take_profit_price", tpPrice);
+                    trade.put("funding_type", fundingType);
                     trade.put("vix_regime", regime);
                     trade.put("vix_level", regimeInfo.vixCurrent());
                     trade.put("vwap_slope", iv.vwapSlope());
                     trade.put("pnl_pct", null);
                     trade.put("pnl_dollar", null);
                     journal.append(trade);
-                    log.info("BUY {}x {} @ ~${} | SL=${} TP=${} | {}", (long) qty, symbol,
-                            round(iv.currentPrice(), 2), order.stopLossPrice(), order.takeProfitPrice(),
+                    log.info("BUY {}x {} @ ~${} | SL=${} TP=${} | {} | {}", (long) qty, symbol,
+                            round(iv.currentPrice(), 2), slPrice, tpPrice, fundingType,
                             decision.getOrDefault("reasoning", ""));
 
                 } else if ("CLOSE".equals(action) && existingPos != null) {
@@ -537,9 +625,16 @@ public class TradingAgent {
         log.info("Force-closing all positions @ 3:55 PM ET");
         alpaca.cancelAllOrders();
         Map<String, Map<String, Object>> openPositions = positions.loadOpenPositions();
+        Map<String, Map<String, Object>> kept = new LinkedHashMap<>();
         for (Map.Entry<String, Map<String, Object>> e : new ArrayList<>(openPositions.entrySet())) {
             String symbol = e.getKey();
             Map<String, Object> pos = e.getValue();
+            // Cash mode: hold swing-locked positions overnight (can't sell pre-settlement).
+            if (!canSell(pos, LocalDate.now(ET))) {
+                kept.put(symbol, pos);
+                log.info("EOD hold {} — swing position, sellable on {}.", symbol, pos.get("sell_after_date"));
+                continue;
+            }
             double price;
             try {
                 price = alpaca.getLatestPrice(symbol);
@@ -547,14 +642,18 @@ public class TradingAgent {
                 price = num(pos.get("entry_price"));
                 log.warn("Could not get price for {} — using entry price.", symbol);
             }
+            alpaca.closePosition(symbol);
+            recordSettlementSale(price * num(pos.get("qty")));
             Map<String, Object> record = journal.buildCloseRecord(
                     symbol, pos, price, "end_of_day_force_close", OffsetDateTime.now(ET).toString(), null);
             journal.append(record);
             log.info("EOD close {}: P&L={}% (${})", symbol, record.get("pnl_pct"), record.get("pnl_dollar"));
         }
-        alpaca.closeAllPositions();
-        positions.saveOpenPositions(new LinkedHashMap<>());
-        log.info("All positions force-closed.");
+        if (kept.isEmpty()) {
+            alpaca.closeAllPositions();
+        }
+        positions.saveOpenPositions(kept);
+        log.info("All eligible positions force-closed.{}", kept.isEmpty() ? "" : " " + kept.size() + " swing held.");
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────

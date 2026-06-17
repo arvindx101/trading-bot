@@ -39,17 +39,35 @@ public class AlpacaClient {
     private final AppProperties props;
     private final ObjectMapper mapper;
     private final HttpClient http;
+    private final String tradingBase;
 
     public AlpacaClient(AppProperties props, ObjectMapper mapper) {
         this.props = props;
         this.mapper = mapper;
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        this.tradingBase = props.liveTrading() ? props.alpacaLiveUrl() : props.alpacaPaperUrl();
+        if (props.liveTrading()) {
+            log.warn("LIVE TRADING ENABLED — using real-money endpoint {}", tradingBase);
+        }
+    }
+
+    /** Trading-day dates from Alpaca's market calendar over [start, end]. */
+    public java.util.List<java.time.LocalDate> getCalendarDates(
+            java.time.LocalDate start, java.time.LocalDate end) {
+        JsonNode arr = send(get(tradingBase + "/v2/calendar?start=" + start + "&end=" + end));
+        java.util.List<java.time.LocalDate> out = new ArrayList<>();
+        if (arr.isArray()) {
+            for (JsonNode d : arr) {
+                out.add(java.time.LocalDate.parse(d.path("date").asText()));
+            }
+        }
+        return out;
     }
 
     // ── Account ──────────────────────────────────────────────────────────────
 
     public Account getAccount() {
-        JsonNode n = send(get(props.alpacaPaperUrl() + "/v2/account"));
+        JsonNode n = send(get(tradingBase + "/v2/account"));
         return mapper.convertValue(n, Account.class);
     }
 
@@ -62,7 +80,7 @@ public class AlpacaClient {
     }
 
     public Map<String, Position> getPositions() {
-        JsonNode arr = send(get(props.alpacaPaperUrl() + "/v2/positions"));
+        JsonNode arr = send(get(tradingBase + "/v2/positions"));
         Map<String, Position> out = new LinkedHashMap<>();
         if (arr.isArray()) {
             for (JsonNode p : arr) {
@@ -147,7 +165,7 @@ public class AlpacaClient {
         body.put("take_profit", Map.of("limit_price", tp));
         body.put("stop_loss", Map.of("stop_price", sl));
 
-        JsonNode n = send(post(props.alpacaPaperUrl() + "/v2/orders", body));
+        JsonNode n = send(post(tradingBase + "/v2/orders", body));
         String id = n.path("id").asText();
         log.info("Bracket order: BUY {}x {} | SL=${} TP=${} | id={}", fmtQty(qty), symbol, sl, tp, id);
         return new BracketOrderResult(id, symbol, qty, sl, tp);
@@ -161,19 +179,19 @@ public class AlpacaClient {
         body.put("side", side.toLowerCase());
         body.put("type", "market");
         body.put("time_in_force", "day");
-        JsonNode n = send(post(props.alpacaPaperUrl() + "/v2/orders", body));
+        JsonNode n = send(post(tradingBase + "/v2/orders", body));
         String id = n.path("id").asText();
         log.info("Order placed: {} {}x {} | id={}", side, fmtQty(qty), symbol, id);
         return id;
     }
 
     public JsonNode getOrder(String orderId) {
-        return send(get(props.alpacaPaperUrl() + "/v2/orders/" + enc(orderId)));
+        return send(get(tradingBase + "/v2/orders/" + enc(orderId)));
     }
 
     public void closePosition(String symbol) {
         try {
-            send(delete(props.alpacaPaperUrl() + "/v2/positions/" + enc(symbol)));
+            send(delete(tradingBase + "/v2/positions/" + enc(symbol)));
             log.info("Position closed: {}", symbol);
         } catch (RuntimeException e) {
             log.warn("Could not close {}: {}", symbol, e.getMessage());
@@ -182,7 +200,7 @@ public class AlpacaClient {
 
     public void closeAllPositions() {
         try {
-            send(delete(props.alpacaPaperUrl() + "/v2/positions?cancel_orders=true"));
+            send(delete(tradingBase + "/v2/positions?cancel_orders=true"));
             log.info("All positions closed.");
         } catch (RuntimeException e) {
             log.error("Error closing all positions: {}", e.getMessage());
@@ -190,7 +208,7 @@ public class AlpacaClient {
     }
 
     public void cancelAllOrders() {
-        send(delete(props.alpacaPaperUrl() + "/v2/orders"));
+        send(delete(tradingBase + "/v2/orders"));
     }
 
     // ── HTTP plumbing ─────────────────────────────────────────────────────────

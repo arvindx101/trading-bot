@@ -17,7 +17,14 @@ bot:
   alpaca-api-key: ${ALPACA_API_KEY:}
   alpaca-secret-key: ${ALPACA_SECRET_KEY:}
   alpaca-paper-url: https://paper-api.alpaca.markets
+  alpaca-live-url: https://api.alpaca.markets
   alpaca-data-url: https://data.alpaca.markets
+  live-trading: false                # true → real-money endpoint (paper by default)
+
+  # Account / swing mode
+  account-mode: standard             # "cash" enables small-account swing behavior
+  swing-min-composite: 40.0          # only open an unsettled-funded swing position above this
+  swing-min-confidence: 70.0
 
   # Anthropic
   anthropic-api-key: ${ANTHROPIC_API_KEY:}

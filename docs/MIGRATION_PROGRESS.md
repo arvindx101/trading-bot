@@ -81,4 +81,14 @@ Plan: `docs/java_migration_plan.md` · Swing spec: `docs/small_account_swing.md`
   - start.sh/stop.sh → `java -jar`; server_setup.sh → JDK 21 + Maven; service → java + log capture
   - CLAUDE.md rewritten for the Java/Maven/Spring stack
   - `mvn -B test` green (26) after removal
-- [ ] **Phase B1–B8 — Swing / cash-account feature** (see swing spec)
+- [x] **Phase B1–B8 — Swing / cash-account feature** (gated by `account-mode: cash`)
+  - B1 `SettlementLedger` (cash_ledger.json: settled + pending T+1 lots) + `MarketCalendar`
+  - B2/B3 funding classification (`funding_type`, `sell_after_date`) + **sell-guard GFV firewall**
+    on every exit path
+  - B4 conviction-gated swing entries (settled-first; unsettled only above swing-min thresholds)
+  - B5 selective EOD (hold swing overnight) + plain-market swing entry (no pre-settlement bracket)
+  - B6 morning `rollMatured`; B7 `live-trading` toggle + account-type safety check
+  - B8 tests: ledger math, T+1 calendar, sell-guard. 7 new tests (33 total)
+  - **Verified live: cash-mode boot warns margin account (multiplier=4), reconciles, live**
+  - Note: GTC stop on a swing position would risk a same-day GFV fill, so swing positions are
+    monitored in-process and only sold once settled (deviation from spec FR7, documented).

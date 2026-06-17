@@ -16,7 +16,14 @@ public record AppProperties(
         String alpacaApiKey,
         String alpacaSecretKey,
         String alpacaPaperUrl,
+        String alpacaLiveUrl,
         String alpacaDataUrl,
+        boolean liveTrading,
+
+        // ── Account / swing mode (cash account) ──
+        String accountMode,           // "standard" | "cash"
+        double swingMinComposite,     // conviction bar to open an unsettled-funded (swing) position
+        double swingMinConfidence,
 
         // ── Anthropic ──
         String anthropicApiKey,

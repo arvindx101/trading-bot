@@ -14,6 +14,11 @@ public record Account(
         @JsonProperty("account_blocked") boolean accountBlocked,
         @JsonProperty("trading_blocked") boolean tradingBlocked,
         @JsonProperty("pattern_day_trader") boolean patternDayTrader,
-        @JsonProperty("daytrade_count") int daytradeCount
+        @JsonProperty("daytrade_count") int daytradeCount,
+        @JsonProperty("multiplier") String multiplier
 ) {
+    /** Cash accounts report multiplier "1"; margin accounts "2"/"4". */
+    public boolean isCashAccount() {
+        return "1".equals(multiplier);
+    }
 }
