@@ -74,6 +74,36 @@ def bars_to_json(frame):
 (OUT / "weights.json").write_text(json.dumps(WEIGHTS, indent=2))
 (OUT / "expected.json").write_text(json.dumps(dataclasses.asdict(iv), indent=2))
 
+# ── Volatility-screener parity fixture ───────────────────────────────────────
+from trading_bot.market import volatility_screener as vs  # noqa: E402
+
+sn = 25
+sidx = pd.date_range("2023-12-01", periods=sn, freq="D", tz="UTC")
+srng = np.random.default_rng(11)
+sclose = [50.0]
+for _ in range(sn - 1):
+    sclose.append(sclose[-1] * (1 + srng.normal(0, 0.02)))
+sclose = np.array(sclose)
+screen_df = pd.DataFrame({
+    "open": np.roll(sclose, 1),
+    "high": sclose * (1 + np.abs(srng.normal(0, 0.01, sn))),
+    "low": sclose * (1 - np.abs(srng.normal(0, 0.01, sn))),
+    "close": sclose,
+    "volume": srng.integers(1_000_000, 9_000_000, sn).astype(np.int64).astype(float),
+}, index=sidx)
+screen_df.iloc[0, screen_df.columns.get_loc("open")] = 50.0
+
+
+class _FakeClient:
+    def get_daily_bars(self, symbol, days=30):
+        return screen_df
+
+
+score, price = vs._score_ticker("X", _FakeClient())
+(OUT / "screen_bars.json").write_text(json.dumps(bars_to_json(screen_df), indent=2))
+(OUT / "screen_expected.json").write_text(json.dumps({"score": score, "price": price}, indent=2))
+
 print("Wrote fixtures to", OUT)
 print("composite_score =", iv.composite_score, "signal =", iv.signal, "confidence =", iv.confidence)
 print("rsi =", iv.rsi, "macd_hist =", iv.macd_hist, "atr =", iv.atr, "vwap =", iv.vwap)
+print("screener score =", score, "price =", price)
