@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  macOS LaunchAgent — keeps the bot running and auto-restarts it (e.g. if the watchdog
+  exits after the laptop sleeps). Adjust the absolute paths to your checkout, then:
+
+    cp deploy/com.stock.trading-bot.plist ~/Library/LaunchAgents/
+    launchctl load -w ~/Library/LaunchAgents/com.stock.trading-bot.plist   # start + enable
+    launchctl list | grep trading-bot                                       # check
+    launchctl unload -w ~/Library/LaunchAgents/com.stock.trading-bot.plist  # stop + disable
+
+  The jar must be pre-built (mvn -q -DskipTests package). Logback writes
+  trading_bot.log / trading_bot_debug.log in the WorkingDirectory.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.stock.trading-bot</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/ssydorenko/Documents/SVN/trading-bot/scripts/start.sh</string>
+        <string>--foreground</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/ssydorenko/Documents/SVN/trading-bot</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+
+    <key>StandardOutPath</key>
+    <string>/dev/null</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/ssydorenko/Documents/SVN/trading-bot/launchd_stderr.log</string>
+</dict>
+</plist>

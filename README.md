@@ -177,6 +177,23 @@ sudo systemctl start trading-bot
 
 `deploy/trading-bot.service` runs the jar with auto-restart and logs to `trading_bot.log`.
 
+### macOS
+
+`./scripts/start.sh` runs the bot detached (survives closing the terminal); `./scripts/stop.sh`
+stops it. For **auto-restart** (e.g. after the laptop sleeps), use the LaunchAgent
+`deploy/com.stock.trading-bot.plist` with `KeepAlive`:
+
+```bash
+cp deploy/com.stock.trading-bot.plist ~/Library/LaunchAgents/
+launchctl load -w ~/Library/LaunchAgents/com.stock.trading-bot.plist
+```
+
+⚠️ **macOS privacy (TCC):** a LaunchAgent **cannot** access a checkout under `~/Documents`,
+`~/Desktop`, or `~/Downloads` (you'll see `Operation not permitted`). Either keep the project
+outside those folders (e.g. `~/apps/trading-bot`) so the agent works, or grant Full Disk Access
+to `/bin/bash` in System Settings → Privacy & Security. Otherwise use `start.sh` and keep the
+Mac awake during market hours (`caffeinate -dimsu` or Settings → Battery → prevent sleep).
+
 ---
 
 ## State / persistence (`data/`)

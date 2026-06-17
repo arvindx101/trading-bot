@@ -10,6 +10,7 @@ trading_bot.pid
 trading_bot.lock
 trading_bot.log
 trading_bot_debug.log
+launchd_stderr.log
 
 # ── Live trading state (personal data, not for sharing) ───────────────────────
 open_positions.json
