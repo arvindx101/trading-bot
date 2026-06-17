@@ -46,7 +46,7 @@ sudo systemctl enable ${SERVICE_NAME}.service
 
 echo "==> Configuring logrotate…"
 sudo tee /etc/logrotate.d/trading-bot > /dev/null <<'EOF'
-/home/ubuntu/trading_bot/trading_bot.log {
+/home/ubuntu/trading_bot/logs/*.log {
     daily
     rotate 14
     compress
@@ -63,6 +63,6 @@ echo "Next steps:"
 echo "  1. Fill in API keys:  nano $INSTALL_DIR/.env"
 echo "  2. Start the bot:     sudo systemctl start ${SERVICE_NAME}"
 echo "  3. Check status:      sudo systemctl status ${SERVICE_NAME}"
-echo "  4. Watch logs:        tail -f $INSTALL_DIR/trading_bot.log"
+echo "  4. Watch logs:        tail -f $INSTALL_DIR/logs/trading_bot.log"
 echo ""
 echo "The service is enabled and will auto-restart on reboot."

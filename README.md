@@ -131,10 +131,10 @@ The ticker universe to screen is `data/tickers.txt`.
 ./scripts/start.sh              # run in background; on macOS wraps the bot in caffeinate so the
                                 #   Mac stays awake. Builds the jar only if it's MISSING (see note).
 ./scripts/start.sh --rebuild    # rebuild the jar from source first (use after changing code)
-./scripts/start.sh --logs       # then follow trading_bot.log (Ctrl-C stops following, not the bot)
-./scripts/start.sh --debug-logs # then follow trading_bot_debug.log (full request/response)
+./scripts/start.sh --logs       # then follow logs/trading_bot.log (Ctrl-C stops following, not the bot)
+./scripts/start.sh --debug-logs # then follow logs/trading_bot_debug.log (full request/response)
 ./scripts/stop.sh               # stop gracefully (SIGTERM → SIGKILL after 2s)
-tail -f trading_bot.log         # watch live output
+tail -f logs/trading_bot.log    # watch live output
 
 # or run the jar directly:
 mvn -q -DskipTests package
@@ -155,8 +155,8 @@ Two files are written (config in `logback-spring.xml`):
 
 | File | Level | Contents |
 |---|---|---|
-| `trading_bot.log` | INFO | The normal operational/trade log — decisions, fills, P&L |
-| `trading_bot_debug.log` | DEBUG | Everything, incl. full **Claude request/response**, Alpaca request/response, and other HTTP — for post-run analysis |
+| `logs/trading_bot.log` | INFO | The normal operational/trade log — decisions, fills, P&L |
+| `logs/trading_bot_debug.log` | DEBUG | Everything, incl. full **Claude request/response**, Alpaca request/response, and other HTTP — for post-run analysis |
 
 The debug file is **on by default** (verbose). Once you no longer need it, set `BOT_LOG_LEVEL=INFO`
 in `.env` and the debug file will only carry INFO-level lines.
@@ -183,7 +183,7 @@ bash scripts/server_setup.sh <git-repo-url>   # Ubuntu: installs JDK 21 + Maven,
 sudo systemctl start trading-bot
 ```
 
-`deploy/trading-bot.service` runs the jar with auto-restart and logs to `trading_bot.log`.
+`deploy/trading-bot.service` runs the jar with auto-restart; Logback writes to `logs/`.
 
 ### macOS
 

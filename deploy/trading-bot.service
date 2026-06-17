@@ -10,7 +10,7 @@ WorkingDirectory=/home/ubuntu/trading_bot
 ExecStart=/home/ubuntu/trading_bot/scripts/start.sh --foreground
 Restart=on-failure
 RestartSec=30
-# Logback writes trading_bot.log (INFO) + trading_bot_debug.log (DEBUG) directly.
+# Logback writes logs/trading_bot.log (INFO) + logs/trading_bot_debug.log (DEBUG) directly.
 StandardOutput=null
 StandardError=null
 

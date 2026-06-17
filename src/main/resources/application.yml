@@ -5,8 +5,8 @@ spring:
     web-application-type: none
     banner-mode: "off"
 
-# Appenders/files are defined in logback-spring.xml (trading_bot.log = INFO,
-# trading_bot_debug.log = everything). Our package logs at DEBUG by default for the
+# Appenders/files are defined in logback-spring.xml (logs/trading_bot.log = INFO,
+# logs/trading_bot_debug.log = everything). Our package logs at DEBUG by default for the
 # first day so the debug file captures all request/response detail; set BOT_LOG_LEVEL=INFO
 # in .env once you no longer need it.
 logging:

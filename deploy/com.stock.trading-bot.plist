@@ -8,8 +8,9 @@
     launchctl list | grep trading-bot                                       # check
     launchctl unload -w ~/Library/LaunchAgents/com.stock.trading-bot.plist  # stop + disable
 
-  The jar must be pre-built (mvn -q -DskipTests package). Logback writes
-  trading_bot.log / trading_bot_debug.log in the WorkingDirectory.
+  The jar must be pre-built (mvn -q -DskipTests package) and the logs/ directory must exist
+  (mkdir -p logs). Logback writes logs/trading_bot.log and logs/trading_bot_debug.log under
+  the WorkingDirectory.
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -43,6 +44,6 @@
     <key>StandardOutPath</key>
     <string>/dev/null</string>
     <key>StandardErrorPath</key>
-    <string>/Users/ssydorenko/Documents/SVN/trading-bot/launchd_stderr.log</string>
+    <string>/Users/ssydorenko/Documents/SVN/trading-bot/logs/launchd_stderr.log</string>
 </dict>
 </plist>

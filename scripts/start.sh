@@ -5,8 +5,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 JAR="$PROJECT_ROOT/target/trading-bot-0.1.0.jar"
 PID_FILE="$PROJECT_ROOT/trading_bot.pid"
-LOG_FILE="$PROJECT_ROOT/trading_bot.log"
-DEBUG_LOG="$PROJECT_ROOT/trading_bot_debug.log"
+LOG_DIR="$PROJECT_ROOT/logs"
+LOG_FILE="$LOG_DIR/trading_bot.log"
+DEBUG_LOG="$LOG_DIR/trading_bot_debug.log"
 
 usage() {
     cat <<USAGE
@@ -14,8 +15,8 @@ Usage: ./scripts/start.sh [options]
   (none)         Start the bot in the background. On macOS it runs under caffeinate
                  so the Mac stays awake while the bot is running.
   -b, --rebuild  Rebuild the jar from source first (use after changing code).
-  -l, --logs     Then follow trading_bot.log (Ctrl-C stops following, not the bot).
-  --debug-logs   Then follow trading_bot_debug.log (full request/response).
+  -l, --logs     Then follow logs/trading_bot.log (Ctrl-C stops following, not the bot).
+  --debug-logs   Then follow logs/trading_bot_debug.log (full request/response).
   --foreground   Run in the foreground (used by systemd / launchd; no caffeinate).
   -h, --help     Show this help.
 
@@ -25,6 +26,7 @@ USAGE
 }
 
 cd "$PROJECT_ROOT"
+mkdir -p "$LOG_DIR"   # logback writes its files here; ensure it exists (also for launchd stderr)
 
 REBUILD=false
 FOREGROUND=false
@@ -55,7 +57,7 @@ fi
 if pgrep -f "trading-bot-0.1.0\.jar" >/dev/null 2>&1; then
     echo "[start.sh] Bot already running (PID $(cat "$PID_FILE" 2>/dev/null)). Use ./scripts/stop.sh to restart."
 else
-    # Logback writes trading_bot.log (INFO) + trading_bot_debug.log (DEBUG) directly, so the
+    # Logback writes logs/trading_bot.log (INFO) + logs/trading_bot_debug.log (DEBUG) directly, so the
     # console is discarded. caffeinate keeps the machine awake for the bot's lifetime so the
     # scheduler isn't paused by display/idle/system sleep (macOS); it's skipped if unavailable.
     if command -v caffeinate >/dev/null 2>&1; then
@@ -66,7 +68,7 @@ else
         nohup java -jar "$JAR" > /dev/null 2>&1 &
     fi
     echo $! > "$PID_FILE"
-    echo "[start.sh] Bot started (PID $!). Logs: $LOG_FILE (+ trading_bot_debug.log)"
+    echo "[start.sh] Bot started (PID $!). Logs: $LOG_FILE (+ $DEBUG_LOG)"
 fi
 
 # ── Optionally follow the logs (bot keeps running after Ctrl-C) ──

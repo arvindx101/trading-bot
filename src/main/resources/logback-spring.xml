@@ -13,7 +13,7 @@
 
     <!-- Normal operational log: INFO only (the "trade log"). -->
     <appender name="FILE" class="ch.qos.logback.core.FileAppender">
-        <file>trading_bot.log</file>
+        <file>logs/trading_bot.log</file>
         <append>true</append>
         <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
             <level>INFO</level>
@@ -23,7 +23,7 @@
 
     <!-- Full debug log: everything (DEBUG and up), incl. Claude/Alpaca request+response. -->
     <appender name="DEBUG_FILE" class="ch.qos.logback.core.FileAppender">
-        <file>trading_bot_debug.log</file>
+        <file>logs/trading_bot_debug.log</file>
         <append>true</append>
         <encoder><pattern>${PATTERN}</pattern></encoder>
     </appender>
