@@ -1,0 +1,64 @@
+package com.stock.tradingbot.config;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/**
+ * Central configuration, the Java equivalent of the Python {@code config.py} constants.
+ * Values are bound from {@code application.yml} (prefix {@code bot}); secrets resolve from
+ * the repo-root {@code .env} via spring-dotenv.
+ *
+ * <p>File paths are intentionally not here — they live in a dedicated paths/state component
+ * (added in the persistence phase) because they depend on the run-date folder.
+ */
+@ConfigurationProperties(prefix = "bot")
+public record AppProperties(
+        // ── Alpaca (paper trading) ──
+        String alpacaApiKey,
+        String alpacaSecretKey,
+        String alpacaPaperUrl,
+
+        // ── Anthropic ──
+        String anthropicApiKey,
+        String claudeModel,
+
+        // ── Social (optional; bot degrades gracefully if unset) ──
+        String redditClientId,
+        String redditClientSecret,
+        String redditUserAgent,
+        String xBearerToken,
+
+        // ── Ticker limits ──
+        int maxTickersDirect,
+        int watchListMin,
+        int watchListMax,
+        double maxStockPrice,
+
+        // ── Claude cost controls ──
+        int claudeBatchSize,
+        double compositeScoreThreshold,
+        int strategyMemoryMaxChars,
+
+        // ── Risk parameters ──
+        double maxPositionPct,
+        double riskPerTradePct,
+        double stopLossPct,
+        double takeProfitPct,
+        double maxDailyLossPct,
+        double minBuyingPower,
+
+        // ── Entry time window (ET) ──
+        int entryStartHour,
+        int entryEndHour,
+
+        // ── VIX regime thresholds ──
+        double rsiBuyMax,
+        double rsiBuyMaxHighVol,
+        double vwapSlopeMin,
+        double highVolPositionMult,
+
+        // ── Indicator engine ──
+        int barTimeframeMinutes,
+        int barsLookback,
+        int dailyBarsLookback
+) {
+}

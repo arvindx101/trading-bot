@@ -1,0 +1,63 @@
+spring:
+  application:
+    name: trading-bot
+  main:
+    web-application-type: none
+    banner-mode: "off"
+
+logging:
+  level:
+    root: INFO
+    com.stock.tradingbot: INFO
+
+# Bot configuration — mirrors the Python config.py constants.
+# Secrets resolve from the repo-root .env via spring-dotenv.
+bot:
+  # Alpaca (paper trading)
+  alpaca-api-key: ${ALPACA_API_KEY:}
+  alpaca-secret-key: ${ALPACA_SECRET_KEY:}
+  alpaca-paper-url: https://paper-api.alpaca.markets
+
+  # Anthropic
+  anthropic-api-key: ${ANTHROPIC_API_KEY:}
+  claude-model: claude-sonnet-4-6
+
+  # Social (optional)
+  reddit-client-id: ${REDDIT_CLIENT_ID:}
+  reddit-client-secret: ${REDDIT_CLIENT_SECRET:}
+  reddit-user-agent: ${REDDIT_USER_AGENT:TradingBot/1.0}
+  x-bearer-token: ${X_BEARER_TOKEN:}
+
+  # Ticker limits
+  max-tickers-direct: 50
+  watch-list-min: 10
+  watch-list-max: 15
+  max-stock-price: 200.0
+
+  # Claude cost controls
+  claude-batch-size: 5
+  composite-score-threshold: 15
+  strategy-memory-max-chars: 4000
+
+  # Risk parameters
+  max-position-pct: 0.05
+  risk-per-trade-pct: 0.005
+  stop-loss-pct: 4.0
+  take-profit-pct: 5.0
+  max-daily-loss-pct: 0.03
+  min-buying-power: 500.0
+
+  # Entry time window (ET)
+  entry-start-hour: 10
+  entry-end-hour: 15
+
+  # VIX regime thresholds
+  rsi-buy-max: 75
+  rsi-buy-max-high-vol: 65
+  vwap-slope-min: -0.3
+  high-vol-position-mult: 0.5
+
+  # Indicator engine
+  bar-timeframe-minutes: 5
+  bars-lookback: 100
+  daily-bars-lookback: 30
