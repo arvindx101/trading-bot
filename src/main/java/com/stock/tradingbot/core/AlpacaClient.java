@@ -96,6 +96,11 @@ public class AlpacaClient {
         return tail(getBars(symbol, "1Day", start, end), days);
     }
 
+    /** Public bar fetch over an explicit window (used by the backtest). */
+    public List<Bar> getBarsBetween(String symbol, String timeframe, Instant start, Instant end) {
+        return getBars(symbol, timeframe, start, end);
+    }
+
     private List<Bar> getBars(String symbol, String timeframe, Instant start, Instant end) {
         List<Bar> all = new ArrayList<>();
         String pageToken = null;
