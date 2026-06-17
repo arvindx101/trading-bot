@@ -15,10 +15,7 @@ fi
 
 echo "==> Updating system packages…"
 sudo apt-get update -q
-sudo apt-get install -y -q python3.11 python3.11-venv python3-pip git
-
-# Ensure python3 points to 3.11
-sudo update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.11 1
+sudo apt-get install -y -q openjdk-21-jdk maven git
 
 echo "==> Cloning repo into $INSTALL_DIR…"
 if [ -d "$INSTALL_DIR" ]; then
@@ -27,6 +24,9 @@ if [ -d "$INSTALL_DIR" ]; then
 else
     git clone "$REPO_URL" "$INSTALL_DIR"
 fi
+
+echo "==> Building the jar…"
+( cd "$INSTALL_DIR" && mvn -q -DskipTests package )
 
 echo "==> Creating .env file (fill in your API keys)…"
 if [ ! -f "$INSTALL_DIR/.env" ]; then

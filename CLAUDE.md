@@ -2,112 +2,100 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Stack
+
+Java 21 + Maven + Spring Boot 3.3 (non-web). Ported from the original Python bot
+(see `docs/java_migration_plan.md`); the Python sources were removed at cutover
+once parity was proven (indicator engine bit-for-bit, backtest identical, live boot).
+External APIs are called via the JDK `HttpClient` (Alpaca + Anthropic REST) rather
+than SDKs. Secrets load from the repo-root `.env` via spring-dotenv.
+
 ## Project Layout
 
-The code is a `src/`-layout package. Source lives under `src/trading_bot/`, with
-runtime state in `data/`, ops scripts in `scripts/`, deploy files in `deploy/`,
-tests in `tests/`, and docs in `docs/`.
+Standard Maven layout. Source under `src/main/java/com/stock/tradingbot/`, config in
+`src/main/resources/`, tests in `src/test/java/`, runtime state in `data/`, ops
+scripts in `scripts/`, deploy files in `deploy/`, docs in `docs/`.
 
 ```
-src/trading_bot/
-  config.py                 # central config + file paths (BASE_DIR = project root, DATA_DIR = data/)
-  main.py                   # APScheduler entry point (run as `python -m trading_bot.main`)
-  core/
-    alpaca_client.py        # alpaca-py wrapper (paper only)
-    indicator_engine.py     # technical indicators + composite score
-  agents/
-    trading_agent.py        # per-cycle BUY/HOLD/CLOSE + position monitor
-    research_agent.py        # RSS/Reddit/StockTwits sentiment
-    watch_list_agent.py     # daily stock selection
-    learning_agent.py       # post-market weight/param tuning
-  market/
-    vix_regime.py           # VIX/SPY regime classification
-    volatility_screener.py  # daily volatility ranking + max-price filter
-scripts/    start.sh stop.sh server_setup.sh backtest.py
-deploy/     trading-bot.service
-tests/      test_agents.py
-data/       all runtime state (JSON/txt/md) — see State / Persistence below
+src/main/java/com/stock/tradingbot/
+  TradingBotApplication.java   # Spring Boot entry point (non-web)
+  config/                      # AppProperties (← config.py constants), JacksonConfig
+  core/                        # AlpacaClient (REST), IndicatorEngine + IndicatorValues, models
+  llm/                         # ClaudeClient (Messages API REST), JsonExtract
+  market/                      # VixRegime, VolatilityScreener, TradingParamsStore
+  agents/                      # TradingAgent, ResearchAgent, WatchListAgent, LearningAgent,
+                               #   WeightsStore, PositionRepository, TradeJournal
+  persistence/                 # BotPaths, StateStore (Jackson JSON state)
+  scheduler/                   # JobScheduler (@Scheduled cron), SchedulingConfig, StartupRunner
+  ops/                         # SingleInstanceLock, Watchdog
+  backtest/                    # BacktestRunner (profile: backtest)
+src/main/resources/  application.yml, application-backtest.properties
+src/test/java/...    JUnit 5 tests (+ src/test/resources/indicator parity fixtures)
+scripts/   start.sh stop.sh server_setup.sh
+deploy/    trading-bot.service
+data/      all runtime state (JSON/txt/md) — see State / Persistence below
 ```
-
-The package is made importable via `pythonpath`/`PYTHONPATH=src` (no install
-required); `pyproject.toml` also supports `pip install -e .`.
 
 ## Running the Bot
 
 ```bash
-./scripts/start.sh        # Start bot in background (creates .venv if missing, logs to trading_bot.log)
-./scripts/stop.sh         # Stop bot gracefully (SIGTERM → SIGKILL after 2s)
+./scripts/start.sh        # Build jar if needed, start in background, logs to trading_bot.log
+./scripts/stop.sh         # Stop gracefully (SIGTERM → SIGKILL after 2s)
 tail -f trading_bot.log   # Monitor live output
+# or directly:  mvn -q -DskipTests package && java -jar target/trading-bot-0.1.0.jar
 ```
 
 The bot runs weekdays only, 9:30 AM – 3:55 PM ET. Start and stop it manually — there is no auto-start on login.
 
-## Development Setup
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt          # runtime deps
-.venv/bin/pip install -r requirements-dev.txt      # + ruff, pytest (for development)
-PYTHONPATH=src .venv/bin/python3 -m trading_bot.main   # Run directly (foreground)
-# or: .venv/bin/pip install -e .  &&  .venv/bin/python3 -m trading_bot.main
-```
-
 ## Testing & Backtesting
 
 ```bash
-.venv/bin/python3 -m pytest -v            # All tests (pytest.ini sets pythonpath=src, testpaths=tests)
-.venv/bin/python3 -m pytest -v -m unit    # Unit tests only (no API calls)
-.venv/bin/python3 -m pytest -v -m live    # Tests requiring live Alpaca credentials
-
-.venv/bin/python3 scripts/backtest.py     # 7-day backtest; outputs backtest_trades.csv + backtest_equity.json
+mvn -B test                                   # Unit tests (live @Tag tests excluded by default)
+mvn -B test -Plive                            # Live tests (need Alpaca + Anthropic keys in .env)
+java -jar target/trading-bot-0.1.0.jar --spring.profiles.active=backtest   # Backtest → backtest_trades.csv + backtest_equity.json
 ```
 
-## Linting
-
-```bash
-.venv/bin/python3 -m ruff check src/         # Lint (config in pyproject.toml [tool.ruff])
-.venv/bin/python3 -m ruff check src/ --fix   # Auto-fix
-```
+No separate linter is configured; rely on `mvn test` and compiler warnings.
 
 ## Architecture Overview
 
 The bot is a multi-agent, adaptive intraday day trader using Alpaca paper trading and Claude for decisions.
 
-### Scheduler Flow (`main.py`)
+### Scheduler Flow (`JobScheduler`)
 
-APScheduler drives all jobs on ET timezone, weekdays only:
+Spring `@Scheduled` cron jobs drive everything on the ET timezone, weekdays only:
 
 | Time | Job |
 |---|---|
-| 8:45 AM | `volatility_screener.py` — filter top 50 most volatile tickers into `daily_tradeable.txt` |
-| 8:55 AM | `vix_regime.py` — classify market as NORMAL / HIGH_VOL / CRISIS based on VIX vs 90d avg and SPY move |
-| 9:00 AM | `watch_list_agent.py` + `research_agent.py` — Claude selects 20–30 stocks; sentiment fetched from RSS, Reddit, StockTwits |
-| 9:15 AM | `research_agent.py` — refresh sentiment |
-| Every 10 min (9:30–3:50 PM) | `trading_agent.run_trading_cycle()` — compute technicals + Claude decision for new entry candidates only |
-| Every 60 sec (9:30–3:50 PM) | `trading_agent.run_position_monitor()` — enforce SL/TP via two-layer protection |
-| 3:55 PM | `trading_agent.force_close_all()` — cancel orders, close all open positions |
-| 4:15 PM | `learning_agent.py` — Claude reviews closed trades, updates `indicator_weights.json` and `trading_params.json` |
-| Every 30 min | Heartbeat — logs open position count |
+| 8:45 AM | `VolatilityScreener.run()` — filter top 50 most volatile tickers into `daily_tradeable.txt` |
+| 8:55 AM | `VixRegime.fetch()` — classify market as NORMAL / HIGH_VOL / CRISIS based on VIX vs 90d avg and SPY move |
+| 9:00 AM | `WatchListAgent.run()` — Claude selects 10–15 stocks (resets same-day-closed) |
+| 9:15 AM | `ResearchAgent.run()` — sentiment from RSS, Reddit, StockTwits |
+| Every 10 min (9:30–3:55 PM) | `TradingAgent.runTradingCycle()` — compute technicals + Claude decision for new entry candidates only |
+| Every 60 sec (9:30–3:55 PM) | `TradingAgent.runPositionMonitor()` — enforce SL/TP via two-layer protection |
+| 3:55 PM | `TradingAgent.forceCloseAll()` — cancel orders, close all open positions |
+| 4:15 PM | `LearningAgent.run()` — Claude reviews closed trades, updates `indicator_weights.json` and `trading_params.json` |
+| Every 30 min | Heartbeat — logs open position count, feeds the watchdog |
 
 ### Core Components
 
-**`indicator_engine.py`** — Computes 10+ technical indicators on 5-min bars (VWAP + bands, RSI, MACD, Bollinger Bands, EMA 9/21, ATR, Volume Ratio, Stochastic, OBV). Produces a `composite_score` in [-100, +100] weighted by `indicator_weights.json`. Score > 15 → BUY signal; < -15 → SELL/CLOSE.
+**`IndicatorEngine`** — Computes 10+ technical indicators on 5-min bars (VWAP + bands, RSI, MACD, Bollinger Bands, EMA 9/21, ATR, Volume Ratio, Stochastic, OBV) with pandas-exact math. Produces a `composite_score` in [-100, +100] weighted by `indicator_weights.json`. Score > 15 → BUY signal; < -15 → SELL/CLOSE.
 
-**`trading_agent.py`** — Core per-cycle logic:
+**`TradingAgent`** — Core per-cycle logic:
 1. Fetch 100 bars of 5-min data via Alpaca
 2. Compute indicators
-3. Ask Claude for BUY / HOLD / CLOSE decision, confidence, and custom SL/TP levels
+3. Ask Claude for BUY / HOLD / CLOSE decision, confidence, and custom SL/TP levels (batched, truncation-safe JSON parsing + circuit breaker)
 4. BUY → place bracket order, write to `open_positions.json`
 5. CLOSE → close manually, write to `trade_journal.json`
 6. Position monitor layer 1: detect Alpaca bracket order fills; layer 2: manual close if price breaches SL/TP
 
-**`vix_regime.py`** — Fetches VIX + SPY from Yahoo Finance. CRISIS mode skips all new entries. HIGH_VOL halves position size and tightens RSI threshold.
+**`VixRegime`** — Fetches VIX + SPY from Yahoo Finance. CRISIS mode skips all new entries. HIGH_VOL halves position size and tightens RSI threshold.
 
-**`research_agent.py`** — Sentiment from 5 RSS feeds (MarketWatch, CNBC, Benzinga, Yahoo, Bloomberg), 6 Reddit subreddits, and StockTwits. Claude scores each ticker → `research_report.json`.
+**`ResearchAgent`** — Sentiment from 5 RSS feeds (MarketWatch, CNBC, Benzinga, Yahoo, Bloomberg) via Rome, 6 Reddit subreddits, and StockTwits. Claude scores each ticker → `research_report.json`.
 
-**`learning_agent.py`** — Post-market: Claude analyzes `trade_journal.json`, adjusts indicator weights (max ±5/indicator/day, sum = 100, min = 0) and trading params (entry hours, RSI thresholds, VWAP slope min, vol multipliers). Persisted to JSON files.
+**`LearningAgent`** — Post-market: Claude analyzes `trade_journal.json`, adjusts indicator weights (max ±5/indicator/day, sum = 100, min = 0) and trading params (entry hours, RSI thresholds, VWAP slope min, vol multipliers). Persisted to JSON files.
 
-**`alpaca_client.py`** — Thin wrapper around `alpaca-py`. All trading uses paper trading endpoint only.
+**`AlpacaClient`** — JDK `HttpClient` wrapper over the Alpaca REST API. All trading uses the paper endpoint only.
 
 ### Position Sizing
 
@@ -117,7 +105,7 @@ Risk-based: `shares = portfolio × 0.5% / ATR_per_share`, capped at `portfolio �
 
 State is split by lifetime. **Persistent** state lives at `data/` and carries
 across trading days. **Daily artifacts** are regenerated each day and written to
-`data/<YYYY-MM-DD>/` (the run date is fixed at process start; `config.DAILY_DIR`).
+`data/<YYYY-MM-DD>/` (the run date is fixed at process start; `BotPaths.dailyDir()`).
 
 Persistent — `data/`:
 
@@ -143,15 +131,19 @@ Daily artifacts — `data/<run date>/`:
 
 ### Claude Integration
 
-Model: `claude-sonnet-4-6` (set in `config.py`). All four agents (watch list, trading, research, learning) call Claude with prompt caching (`cache_control: ephemeral`) to reduce API costs. Trading agent expects structured JSON output: `{ action, confidence, stop_loss_pct, take_profit_pct, reasoning }`.
+Model: `claude-sonnet-4-6` (set in `application.yml` → `AppProperties`). All four agents
+(watch list, trading, research, learning) call the Anthropic Messages API via `ClaudeClient`
+with prompt caching (`cache_control: ephemeral`). Trading agent expects structured JSON output:
+`{ action, confidence, stop_loss_pct, take_profit_pct, reasoning }`, parsed defensively with a
+HOLD-for-all fallback on truncation/parse failure.
 
-### Key Config (`config.py`)
+### Key Config (`application.yml` → `AppProperties`, prefix `bot`)
 
-- `MAX_POSITION_PCT = 0.05` (5% per position)
-- `RISK_PER_TRADE_PCT = 0.005` (0.5% ATR-based sizing)
-- `STOP_LOSS_PCT = 4.0`, `TAKE_PROFIT_PCT = 5.0` (defaults, overridable by Claude)
-- `MAX_DAILY_LOSS_PCT = 0.03` (3% circuit breaker)
-- `ENTRY_START_HOUR = 10`, `ENTRY_END_HOUR = 15` (ET)
-- `BAR_TIMEFRAME_MINUTES = 5`, `BARS_LOOKBACK = 100`
+- `max-position-pct: 0.05` (5% per position)
+- `risk-per-trade-pct: 0.005` (0.5% ATR-based sizing)
+- `stop-loss-pct: 4.0`, `take-profit-pct: 5.0` (defaults, overridable by Claude)
+- `max-daily-loss-pct: 0.03` (3% circuit breaker)
+- `entry-start-hour: 10`, `entry-end-hour: 15` (ET)
+- `bar-timeframe-minutes: 5`, `bars-lookback: 100`
 
-All API keys loaded from `.env` (Alpaca, Anthropic, Reddit, X/Twitter).
+All API keys load from `.env` (Alpaca, Anthropic, Reddit, X/Twitter) via spring-dotenv.

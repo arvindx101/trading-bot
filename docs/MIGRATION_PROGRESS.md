@@ -72,6 +72,13 @@ Plan: `docs/java_migration_plan.md` · Swing spec: `docs/small_account_swing.md`
   - `BacktestRunner` (`--spring.profiles.active=backtest`): event-driven replay, T+1 entry,
     SL/TP, slippage, daily-loss breaker, EOD close, ATR watch-list ranking, per-day VIX
   - **Verified: identical to Python backtest** — $99,919.21, -$80.79, 1 trade (PARR), DD 0.11%
-- [ ] **Phase 10 — Test parity & CI**
-- [ ] **Phase 11 — Cutover** (remove Python; update docs/deploy)
+- [x] **Phase 10 — Test parity & CI** · commit `fb510fa`
+  - `.github/workflows/ci.yml` (mvn test, JDK 21, live tests excluded)
+  - 26 unit tests + parity fixtures (indicator/screener/backtest) + ported batch tests
+- [x] **Phase 11 — Cutover**
+  - Removed all Python (src/trading_bot, tests/test_agents.py, requirements*, pytest.ini,
+    pyproject.toml, scripts/*.py incl. backtest + fixture generator — fixtures stay committed)
+  - start.sh/stop.sh → `java -jar`; server_setup.sh → JDK 21 + Maven; service → java + log capture
+  - CLAUDE.md rewritten for the Java/Maven/Spring stack
+  - `mvn -B test` green (26) after removal
 - [ ] **Phase B1–B8 — Swing / cash-account feature** (see swing spec)

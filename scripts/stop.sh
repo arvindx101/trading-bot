@@ -14,12 +14,12 @@ while IFS= read -r pid; do
         kill -TERM "$pid" 2>/dev/null || true
         KILLED=$((KILLED + 1))
     fi
-done < <(pgrep -f "trading_bot\.main" 2>/dev/null || true)
+done < <(pgrep -f "trading-bot-0.1.0\.jar" 2>/dev/null || true)
 
 if [ "$KILLED" -gt 0 ]; then
     sleep 2
     # Force-kill anything still alive
-    pkill -KILL -f "trading_bot\.main" 2>/dev/null || true
+    pkill -KILL -f "trading-bot-0.1.0\.jar" 2>/dev/null || true
     echo "[stop.sh] Bot stopped ($KILLED instance(s) terminated)."
 else
     echo "[stop.sh] No running bot instances found."

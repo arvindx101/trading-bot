@@ -10,9 +10,9 @@ WorkingDirectory=/home/ubuntu/trading_bot
 ExecStart=/home/ubuntu/trading_bot/scripts/start.sh --foreground
 Restart=on-failure
 RestartSec=30
-# Bot writes to trading_bot.log via its own file handler — suppress systemd stdout
-StandardOutput=null
-StandardError=null
+# The Java app logs to the console; capture it to the log file.
+StandardOutput=append:/home/ubuntu/trading_bot/trading_bot.log
+StandardError=append:/home/ubuntu/trading_bot/trading_bot.log
 
 [Install]
 WantedBy=multi-user.target
