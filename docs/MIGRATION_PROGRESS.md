@@ -68,7 +68,10 @@ Plan: `docs/java_migration_plan.md` · Swing spec: `docs/small_account_swing.md`
   - `StartupRunner` (lock, key check, watchdog, reconcile 3-case, catch-up)
   - `SingleInstanceLock` + `Watchdog`; tests disable scheduling/startup
   - **Verified live: full jar boot — reconcile 0 positions in sync, bot live**
-- [ ] **Phase 9 — Backtest runner**
+- [x] **Phase 9 — Backtest runner** · commit `d05e70b`
+  - `BacktestRunner` (`--spring.profiles.active=backtest`): event-driven replay, T+1 entry,
+    SL/TP, slippage, daily-loss breaker, EOD close, ATR watch-list ranking, per-day VIX
+  - **Verified: identical to Python backtest** — $99,919.21, -$80.79, 1 trade (PARR), DD 0.11%
 - [ ] **Phase 10 — Test parity & CI**
 - [ ] **Phase 11 — Cutover** (remove Python; update docs/deploy)
 - [ ] **Phase B1–B8 — Swing / cash-account feature** (see swing spec)
