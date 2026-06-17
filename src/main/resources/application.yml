@@ -5,10 +5,14 @@ spring:
     web-application-type: none
     banner-mode: "off"
 
+# Appenders/files are defined in logback-spring.xml (trading_bot.log = INFO,
+# trading_bot_debug.log = everything). Our package logs at DEBUG by default for the
+# first day so the debug file captures all request/response detail; set BOT_LOG_LEVEL=INFO
+# in .env once you no longer need it.
 logging:
   level:
     root: INFO
-    com.stock.tradingbot: INFO
+    com.stock.tradingbot: ${BOT_LOG_LEVEL:DEBUG}
 
 # Bot configuration — mirrors the Python config.py constants.
 # Secrets resolve from the repo-root .env via spring-dotenv.
@@ -22,7 +26,7 @@ bot:
   live-trading: false                # true → real-money endpoint (paper by default)
 
   # Account / swing mode
-  account-mode: standard             # "cash" enables small-account swing behavior
+  account-mode: standard             # standard | "cash" enables small-account swing behavior
   swing-min-composite: 40.0          # only open an unsettled-funded swing position above this
   swing-min-confidence: 70.0
 

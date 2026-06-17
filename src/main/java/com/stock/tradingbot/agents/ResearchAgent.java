@@ -317,9 +317,11 @@ public class ResearchAgent {
 
     private byte[] getBytes(String url, String ua) {
         try {
+            log.debug("Research → GET {}", url);
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                     .header("User-Agent", ua).timeout(Duration.ofSeconds(8)).GET().build();
             HttpResponse<byte[]> resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            log.debug("Research ← [{}] {} ({} bytes)", resp.statusCode(), url, resp.body().length);
             if (resp.statusCode() / 100 != 2) {
                 throw new RuntimeException("HTTP " + resp.statusCode());
             }

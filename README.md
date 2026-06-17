@@ -140,6 +140,18 @@ The bot runs weekdays only, 9:30 AM–3:55 PM ET; start/stop it yourself (no aut
 At startup it acquires a single-instance lock, validates keys, **reconciles** local state
 against Alpaca, and runs any **missed pre-market agents**.
 
+### Logs
+
+Two files are written (config in `logback-spring.xml`):
+
+| File | Level | Contents |
+|---|---|---|
+| `trading_bot.log` | INFO | The normal operational/trade log — decisions, fills, P&L |
+| `trading_bot_debug.log` | DEBUG | Everything, incl. full **Claude request/response**, Alpaca request/response, and other HTTP — for post-run analysis |
+
+The debug file is **on by default** (verbose). Once you no longer need it, set `BOT_LOG_LEVEL=INFO`
+in `.env` and the debug file will only carry INFO-level lines.
+
 ### Testing & backtesting
 
 ```bash

@@ -27,6 +27,8 @@ if pgrep -f "trading-bot-0.1.0\.jar" >/dev/null 2>&1; then
 fi
 
 echo "[start.sh] Starting trading bot in background…"
-nohup java -jar "$JAR" >> "$LOG_FILE" 2>&1 &
+# Logback writes trading_bot.log (INFO) and trading_bot_debug.log (full DEBUG) directly,
+# so the console is discarded to avoid duplicating the normal log.
+nohup java -jar "$JAR" > /dev/null 2>&1 &
 echo $! > "$PID_FILE"
-echo "[start.sh] Bot started (PID $!). Logs: $LOG_FILE"
+echo "[start.sh] Bot started (PID $!). Logs: $LOG_FILE (+ trading_bot_debug.log)"

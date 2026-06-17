@@ -103,7 +103,9 @@ public class VixRegime {
                 .header("User-Agent", "Mozilla/5.0")
                 .GET().build();
         try {
+            log.debug("Yahoo → GET {}", url);
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+            log.debug("Yahoo ← [{}] {} ({} bytes)", resp.statusCode(), symbol, resp.body().length());
             if (resp.statusCode() / 100 != 2) {
                 throw new RuntimeException("Yahoo HTTP " + resp.statusCode());
             }

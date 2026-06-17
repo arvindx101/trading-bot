@@ -13,6 +13,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
@@ -23,6 +25,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class ClaudeClient {
 
+    private static final Logger log = LoggerFactory.getLogger(ClaudeClient.class);
     private static final String ANTHROPIC_VERSION = "2023-06-01";
 
     private final AppProperties props;
@@ -54,6 +57,7 @@ public class ClaudeClient {
         } catch (IOException e) {
             throw new RuntimeException("Failed to serialize Claude request", e);
         }
+        log.debug("Claude → POST /v1/messages request: {}", json);
         HttpRequest req = HttpRequest.newBuilder(URI.create(props.anthropicBaseUrl() + "/v1/messages"))
                 .timeout(Duration.ofSeconds(60))
                 .header("x-api-key", props.anthropicApiKey())
@@ -63,6 +67,7 @@ public class ClaudeClient {
                 .build();
         try {
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+            log.debug("Claude ← [{}] response: {}", resp.statusCode(), resp.body());
             if (resp.statusCode() / 100 != 2) {
                 throw new ClaudeApiException(resp.statusCode(), resp.body());
             }

@@ -10,9 +10,9 @@ WorkingDirectory=/home/ubuntu/trading_bot
 ExecStart=/home/ubuntu/trading_bot/scripts/start.sh --foreground
 Restart=on-failure
 RestartSec=30
-# The Java app logs to the console; capture it to the log file.
-StandardOutput=append:/home/ubuntu/trading_bot/trading_bot.log
-StandardError=append:/home/ubuntu/trading_bot/trading_bot.log
+# Logback writes trading_bot.log (INFO) + trading_bot_debug.log (DEBUG) directly.
+StandardOutput=null
+StandardError=null
 
 [Install]
 WantedBy=multi-user.target

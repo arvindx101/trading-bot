@@ -224,6 +224,7 @@ public class AlpacaClient {
     private HttpRequest post(String url, Object body) {
         try {
             String json = mapper.writeValueAsString(body);
+            log.debug("Alpaca → POST {} body: {}", url, json);
             return auth(url)
                     .header("content-type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(json))
@@ -243,11 +244,13 @@ public class AlpacaClient {
 
     private JsonNode send(HttpRequest req) {
         try {
+            log.debug("Alpaca → {} {}", req.method(), req.uri());
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-            if (resp.statusCode() / 100 != 2) {
-                throw new AlpacaException(resp.statusCode(), resp.body());
-            }
             String body = resp.body();
+            log.debug("Alpaca ← [{}] {} : {}", resp.statusCode(), req.uri(), truncate(body, 4000));
+            if (resp.statusCode() / 100 != 2) {
+                throw new AlpacaException(resp.statusCode(), body);
+            }
             return (body == null || body.isBlank()) ? mapper.createObjectNode() : mapper.readTree(body);
         } catch (IOException e) {
             throw new RuntimeException("Alpaca request failed: " + req.uri(), e);
@@ -259,6 +262,13 @@ public class AlpacaClient {
 
     private static String enc(String s) {
         return URLEncoder.encode(s, StandardCharsets.UTF_8);
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() <= max ? s : s.substring(0, max) + "…(" + s.length() + " chars total)";
     }
 
     static double round2(double v) {

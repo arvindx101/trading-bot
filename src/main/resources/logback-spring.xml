@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <property name="PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{32} - %msg%n"/>
+
+    <!-- Console: INFO (foreground visibility). -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+            <level>INFO</level>
+        </filter>
+        <encoder><pattern>${PATTERN}</pattern></encoder>
+    </appender>
+
+    <!-- Normal operational log: INFO only (the "trade log"). -->
+    <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+        <file>trading_bot.log</file>
+        <append>true</append>
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+            <level>INFO</level>
+        </filter>
+        <encoder><pattern>${PATTERN}</pattern></encoder>
+    </appender>
+
+    <!-- Full debug log: everything (DEBUG and up), incl. Claude/Alpaca request+response. -->
+    <appender name="DEBUG_FILE" class="ch.qos.logback.core.FileAppender">
+        <file>trading_bot_debug.log</file>
+        <append>true</append>
+        <encoder><pattern>${PATTERN}</pattern></encoder>
+    </appender>
+
+    <!-- Quiet noisy third parties even in the debug file. -->
+    <logger name="org.apache" level="INFO"/>
+    <logger name="org.springframework" level="INFO"/>
+    <logger name="com.rometools" level="INFO"/>
+
+    <!-- Level for our package comes from application.yml (logging.level.com.stock.tradingbot,
+         default DEBUG). The INFO appenders filter DEBUG out; DEBUG_FILE keeps it. -->
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="FILE"/>
+        <appender-ref ref="DEBUG_FILE"/>
+    </root>
+</configuration>
