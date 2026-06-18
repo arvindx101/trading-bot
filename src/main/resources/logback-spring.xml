@@ -11,20 +11,34 @@
         <encoder><pattern>${PATTERN}</pattern></encoder>
     </appender>
 
-    <!-- Normal operational log: INFO only (the "trade log"). -->
-    <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <!-- Normal operational log: INFO only (the "trade log").
+         Rolls daily and at 20MB; keeps 30 days, capped at 200MB total (gzip archives). -->
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <file>logs/trading_bot.log</file>
         <append>true</append>
         <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
             <level>INFO</level>
         </filter>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>logs/trading_bot.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <maxFileSize>20MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>200MB</totalSizeCap>
+        </rollingPolicy>
         <encoder><pattern>${PATTERN}</pattern></encoder>
     </appender>
 
-    <!-- Full debug log: everything (DEBUG and up), incl. Claude/Alpaca request+response. -->
-    <appender name="DEBUG_FILE" class="ch.qos.logback.core.FileAppender">
+    <!-- Full debug log: everything (DEBUG and up), incl. Claude/Alpaca request+response.
+         High volume — rolls daily and at 50MB; keeps 7 days, capped at 500MB total (gzip archives). -->
+    <appender name="DEBUG_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <file>logs/trading_bot_debug.log</file>
         <append>true</append>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>logs/trading_bot_debug.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <maxHistory>7</maxHistory>
+            <totalSizeCap>500MB</totalSizeCap>
+        </rollingPolicy>
         <encoder><pattern>${PATTERN}</pattern></encoder>
     </appender>
 

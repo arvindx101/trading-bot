@@ -172,6 +172,11 @@ Two files are written (config in `logback-spring.xml`):
 The debug file is **on by default** (verbose). Once you no longer need it, set `BOT_LOG_LEVEL=INFO`
 in `.env` and the debug file will only carry INFO-level lines.
 
+Both files **roll automatically** (size + daily), compress archives to `.gz`, and are capped so
+disk never grows unbounded: `trading_bot.log` keeps 30 days / 200 MB, the verbose
+`trading_bot_debug.log` keeps 7 days / 500 MB. The active file keeps its name (so `tail -f` and
+`start.sh` are unaffected); rolled files get a `.<date>.<n>.log.gz` suffix.
+
 ### Testing & backtesting
 
 ```bash
