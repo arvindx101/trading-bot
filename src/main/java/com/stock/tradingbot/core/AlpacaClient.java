@@ -6,6 +6,8 @@ import com.stock.tradingbot.config.AppProperties;
 import com.stock.tradingbot.core.model.Account;
 import com.stock.tradingbot.core.model.Bar;
 import com.stock.tradingbot.core.model.BracketOrderResult;
+import com.stock.tradingbot.core.model.OrderInfo;
+import com.stock.tradingbot.core.model.OrderLeg;
 import com.stock.tradingbot.core.model.Position;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -197,6 +199,42 @@ public class AlpacaClient {
 
     public void cancelAllOrders() {
         send(delete(tradingBase + "/v2/orders"));
+    }
+
+    /**
+     * Fetches a single order with its nested bracket legs ({@code nested=true}). Lets the
+     * position monitor confirm a bracket fill against the broker's truth — entry-leg status
+     * and the actual stop/take-profit fill price — instead of inferring an exit from a quote.
+     */
+    public OrderInfo getOrder(String orderId) {
+        JsonNode n = send(get(tradingBase + "/v2/orders/" + enc(orderId) + "?nested=true"));
+        List<OrderLeg> legs = new ArrayList<>();
+        JsonNode legsNode = n.path("legs");
+        if (legsNode.isArray()) {
+            for (JsonNode l : legsNode) {
+                legs.add(new OrderLeg(text(l, "id"), text(l, "side"), text(l, "type"),
+                        text(l, "status"), price(l, "filled_avg_price")));
+            }
+        }
+        return new OrderInfo(text(n, "id"), text(n, "symbol"), text(n, "status"),
+                price(n, "filled_avg_price"), legs);
+    }
+
+    private static String text(JsonNode node, String field) {
+        return node.hasNonNull(field) ? node.get(field).asText() : null;
+    }
+
+    /** Parses a price field that Alpaca may send as null, "" (unfilled), or a numeric string. */
+    private static Double price(JsonNode node, String field) {
+        String t = text(node, field);
+        if (t == null || t.isBlank()) {
+            return null;
+        }
+        try {
+            return Double.valueOf(t);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     // ── HTTP plumbing ─────────────────────────────────────────────────────────

@@ -18,7 +18,7 @@ Each weekday the bot runs a pipeline of cooperating agents on US-Eastern time:
 8:55  VIX regime           → classify NORMAL / HIGH_VOL / CRISIS (Yahoo VIX + SPY)
 9:00  Watch-list agent     → Claude picks 10–15 stocks to focus on
 9:15  Research agent       → news (RSS) + Reddit + StockTwits → Claude sentiment per ticker
-9:30–15:55  Trading cycle (every 10 min) + Position monitor (every 60 s)
+9:30–15:55  Trading cycle (every 10 min, at :00s) + Position monitor (every 60 s, at :30s)
 15:55 Force-close          → flatten all (day-tradeable) positions before the close
 16:15 Learning agent       → Claude reviews the day, tunes indicator weights & params
 every 30 min  Heartbeat    → portfolio snapshot (equity, day P&L, per-position unrealized P&L);
@@ -37,8 +37,16 @@ every 30 min  Heartbeat    → portfolio snapshot (equity, day P&L, per-position
    reasoning }`. Sentiment can override technicals.
 5. On **BUY** (subject to filters): size the position, place a **bracket order** (entry +
    server-side stop-loss + take-profit), and record it.
-6. The **position monitor** (every 60 s) is a safety net: it reconciles bracket fills and
-   force-closes anything that breaches its stop/target between cycles.
+6. The **position monitor** (every 60 s, offset to :30s so it never races order placement) is a
+   safety net with two layers. *Layer 1 — bracket reconciliation:* when a tracked symbol is
+   absent from Alpaca's positions, the monitor does **not** assume a leg filled — it confirms
+   against the actual order (`getOrder`, nested legs) and only closes when the entry leg *and* a
+   child leg are `filled`, recording that leg's real fill price. A freshness guard
+   (`bot.bracket-reconcile-grace-seconds`, default 90 s) skips just-placed entries that haven't
+   yet appeared in `/v2/positions`. *Layer 2 — price net:* force-closes anything that breaches
+   its stop/target between cycles. (This replaced an earlier heuristic that inferred fills from a
+   live quote and fabricated phantom same-minute exits — see the 2026-06-17 incident note in
+   `data/indicator_performance_log.md`.)
 7. At **3:55 PM** everything is flattened — the bot never holds overnight (except cash-mode
    swing positions, below).
 
@@ -60,7 +68,9 @@ Risk-based: `shares = portfolio × 0.5% / ATR_per_share`, capped at `portfolio �
 After the close, Claude reviews the day's closed trades and adjusts **indicator weights**
 (max ±5 each/day, renormalized to sum 100) and **trading params** (entry hours, RSI/VWAP
 thresholds, vol multipliers), persisted to `data/`. A freeform `strategy_memory.md` is also
-rewritten and fed back into the agents as context.
+rewritten and fed back into the agents as context. No-signal exits (`bracket_filled_unknown_leg`,
+an ambiguous near-flat reconciliation) are excluded from learning so they can't skew weights or
+rules.
 
 ---
 
@@ -110,6 +120,7 @@ Tunable behavior lives in **`src/main/resources/application.yml`** (prefix `bot`
 | `risk-per-trade-pct` | `0.005` | 0.5% ATR-based risk sizing |
 | `stop-loss-pct` / `take-profit-pct` | `4.0` / `5.0` | Defaults (Claude may override) |
 | `max-daily-loss-pct` | `0.03` | Daily-loss circuit breaker |
+| `bracket-reconcile-grace-seconds` | `90` | Skip bracket-fill reconciliation for entries this fresh (entry may lag `/v2/positions`) |
 | `entry-start-hour` / `entry-end-hour` | `10` / `15` | New-entry window (ET) |
 | `rsi-buy-max` / `rsi-buy-max-high-vol` | `75` / `65` | Overbought gate (regime-aware) |
 | `vwap-slope-min` | `-0.3` | Skip BUY if VWAP trending down |

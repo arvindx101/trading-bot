@@ -8,6 +8,8 @@ import com.stock.tradingbot.core.IndicatorEngine;
 import com.stock.tradingbot.core.IndicatorValues;
 import com.stock.tradingbot.core.model.Bar;
 import com.stock.tradingbot.core.model.BracketOrderResult;
+import com.stock.tradingbot.core.model.OrderInfo;
+import com.stock.tradingbot.core.model.OrderLeg;
 import com.stock.tradingbot.llm.ClaudeApiException;
 import com.stock.tradingbot.llm.ClaudeClient;
 import com.stock.tradingbot.llm.ClaudeClient.SystemBlock;
@@ -21,6 +23,7 @@ import com.stock.tradingbot.persistence.BotPaths;
 import com.stock.tradingbot.persistence.StateStore;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -300,14 +303,22 @@ public class TradingAgent {
             return;
         }
         Map<String, ?> alpacaPositions = alpaca.getPositions();
-        String now = OffsetDateTime.now(ET).toString();
+        OffsetDateTime nowDt = OffsetDateTime.now(ET);
+        String now = nowDt.toString();
 
         for (Map.Entry<String, Map<String, Object>> e : new ArrayList<>(openPositions.entrySet())) {
             String symbol = e.getKey();
             Map<String, Object> pos = e.getValue();
 
             if (!alpacaPositions.containsKey(symbol)) {
-                // Layer 1: bracket fill reconciliation.
+                // Layer 1: bracket fill reconciliation. A symbol missing from /v2/positions does
+                // NOT prove a bracket leg filled — a market entry placed seconds ago hasn't shown
+                // up there yet. Confirm against the order before fabricating an exit.
+                BracketReconcile rec = reconcileBracket(symbol, pos, nowDt);
+                if (!rec.close()) {
+                    continue;   // entry not yet filled, too fresh, or unconfirmed — leave it in place
+                }
+
                 ReentrantLock lock = positions.lock();
                 lock.lock();
                 try {
@@ -323,33 +334,12 @@ public class TradingAgent {
                     lock.unlock();
                 }
 
-                double entryPrice = num(pos.get("entry_price"));
-                double slPrice = entryPrice * (1 - num(pos.getOrDefault("stop_loss_pct", props.stopLossPct())) / 100);
-                double tpPrice = entryPrice * (1 + num(pos.getOrDefault("take_profit_pct", props.takeProfitPct())) / 100);
-                double currentPrice;
-                try {
-                    currentPrice = alpaca.getLatestPrice(symbol);
-                } catch (RuntimeException ex) {
-                    currentPrice = entryPrice;
-                }
-                String reason;
-                double exitPrice;
-                if (currentPrice <= slPrice * 1.005) {
-                    reason = "bracket_stop_loss_filled";
-                    exitPrice = slPrice;
-                } else if (currentPrice >= tpPrice * 0.995) {
-                    reason = "bracket_take_profit_filled";
-                    exitPrice = tpPrice;
-                } else {
-                    reason = "bracket_filled_unknown_leg";
-                    exitPrice = currentPrice;
-                }
-                recordSettlementSale(exitPrice * num(pos.get("qty")));
-                Map<String, Object> record = journal.buildCloseRecord(symbol, pos, exitPrice, reason, now, null);
+                recordSettlementSale(rec.exitPrice() * num(pos.get("qty")));
+                Map<String, Object> record = journal.buildCloseRecord(symbol, pos, rec.exitPrice(), rec.reason(), now, null);
                 journal.append(record);
                 positions.recordDailyClosed(symbol);
                 log.info("BRACKET FILL detected: {} closed via {} | P&L={}% (${}) | no re-entry today",
-                        symbol, reason, record.get("pnl_pct"), record.get("pnl_dollar"));
+                        symbol, rec.reason(), record.get("pnl_pct"), record.get("pnl_dollar"));
                 continue;
             }
 
@@ -377,6 +367,93 @@ public class TradingAgent {
             }
         }
         positions.saveOpenPositions(openPositions);
+    }
+
+    /** Decision from bracket reconciliation: whether to close, and if so the leg/price to record. */
+    record BracketReconcile(boolean close, String reason, double exitPrice) {
+        static final BracketReconcile KEEP = new BracketReconcile(false, null, 0);
+    }
+
+    /**
+     * Decides whether a position that is absent from Alpaca's positions list was genuinely
+     * closed by a bracket leg, versus a freshly-placed market entry that simply hasn't filled
+     * into {@code /v2/positions} yet (the false-positive that fabricated phantom same-minute
+     * exits). Returns {@link BracketReconcile#KEEP} when the position should be left alone.
+     *
+     * <ul>
+     *   <li><b>Fix B (freshness guard):</b> entries younger than the grace window are skipped —
+     *       a market order placed seconds ago can lag the positions endpoint.</li>
+     *   <li><b>Fix A (order truth):</b> we fetch the order and only close when the entry leg is
+     *       {@code filled} <em>and</em> a child leg (SL/TP) is {@code filled}, recording that
+     *       leg's real fill price. If the entry isn't filled, it's the race → keep.</li>
+     * </ul>
+     * Only when the order can't disambiguate (no order id, or filled with no filled leg —
+     * e.g. a manual/EOD liquidation) do we fall back to the old price-based estimate.
+     */
+    BracketReconcile reconcileBracket(String symbol, Map<String, Object> pos, OffsetDateTime now) {
+        // Fix B: freshness guard.
+        Object entryTime = pos.get("entry_time");
+        if (entryTime != null) {
+            try {
+                OffsetDateTime entered = OffsetDateTime.parse(entryTime.toString());
+                if (Duration.between(entered, now).getSeconds() < props.bracketReconcileGraceSeconds()) {
+                    log.debug("reconcileBracket {}: entry {}s ago < grace {}s — not yet filled, keeping.",
+                            symbol, Duration.between(entered, now).getSeconds(), props.bracketReconcileGraceSeconds());
+                    return BracketReconcile.KEEP;
+                }
+            } catch (RuntimeException ex) {
+                log.warn("reconcileBracket {}: unparseable entry_time '{}' — skipping freshness guard.",
+                        symbol, entryTime);
+            }
+        }
+
+        // Fix A: confirm against the actual order before concluding a fill.
+        Object orderId = pos.get("order_id");
+        if (orderId != null && !orderId.toString().isBlank()) {
+            OrderInfo order;
+            try {
+                order = alpaca.getOrder(orderId.toString());
+            } catch (RuntimeException ex) {
+                log.warn("reconcileBracket {}: could not fetch order {} — keeping position: {}",
+                        symbol, orderId, ex.getMessage());
+                return BracketReconcile.KEEP;   // can't confirm → don't fabricate an exit
+            }
+            if (order != null) {
+                if (!"filled".equalsIgnoreCase(order.status())) {
+                    log.debug("reconcileBracket {}: entry order status={} (not filled) — keeping.",
+                            symbol, order.status());
+                    return BracketReconcile.KEEP;   // the race: entry hasn't filled into positions yet
+                }
+                if (order.legs() != null) {
+                    for (OrderLeg leg : order.legs()) {
+                        if ("filled".equalsIgnoreCase(leg.status()) && leg.filledAvgPrice() != null) {
+                            boolean isStop = leg.type() != null && leg.type().toLowerCase(US).contains("stop");
+                            String reason = isStop ? "bracket_stop_loss_filled" : "bracket_take_profit_filled";
+                            return new BracketReconcile(true, reason, leg.filledAvgPrice());
+                        }
+                    }
+                }
+                // Entry filled but no child leg shows filled — the position left for another reason
+                // (manual close, EOD liquidation). Fall through to the price-based estimate.
+            }
+        }
+
+        // Fallback: infer the leg from a live quote (best-effort, kept for the ambiguous cases above).
+        double entryPrice = num(pos.get("entry_price"));
+        double slPrice = entryPrice * (1 - num(pos.getOrDefault("stop_loss_pct", props.stopLossPct())) / 100);
+        double tpPrice = entryPrice * (1 + num(pos.getOrDefault("take_profit_pct", props.takeProfitPct())) / 100);
+        double currentPrice;
+        try {
+            currentPrice = alpaca.getLatestPrice(symbol);
+        } catch (RuntimeException ex) {
+            currentPrice = entryPrice;
+        }
+        if (currentPrice <= slPrice * 1.005) {
+            return new BracketReconcile(true, "bracket_stop_loss_filled", slPrice);
+        } else if (currentPrice >= tpPrice * 0.995) {
+            return new BracketReconcile(true, "bracket_take_profit_filled", tpPrice);
+        }
+        return new BracketReconcile(true, "bracket_filled_unknown_leg", currentPrice);
     }
 
     // ── Main trading cycle ─────────────────────────────────────────────────────

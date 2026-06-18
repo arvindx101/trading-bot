@@ -111,7 +111,10 @@ public class JobScheduler {
         trading.runTradingCycle();
     }
 
-    @Scheduled(cron = "0 * 9-15 * * MON-FRI", zone = Z)
+    // Fires at :30s every minute — deliberately offset from jobTrading (:00s every 10 min) so the
+    // monitor never runs in the same second an entry order is placed. The order-status confirmation
+    // in reconcileBracket() is the real guard against phantom fills; this is defense in depth.
+    @Scheduled(cron = "30 * 9-15 * * MON-FRI", zone = Z)
     public void jobPositionMonitor() {
         if (!withinTradingWindow(ZonedDateTime.now(ET))) {
             return;

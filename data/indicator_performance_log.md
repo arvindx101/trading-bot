@@ -107,3 +107,53 @@
 - **KGC**: Near-flat (-0.38%) on gold miner with overbought Stochastic (92.8) at entry — the overbought warning materialized as predicted; reinforces Stochastic >90 as a hard veto filter.
 
 ---
+
+## 2026-06-17
+
+**Regime:** NORMAL | VIX=16.3 (90d avg=20.3) | SPY=-0.60%
+**Trades:** 12 total | W:2 L:10 | Win rate: 16.67% | P&L: $-82.46
+
+### Strategy Learnings
+
+- Low composite scores under 30 led to worst losses
+- VWAP slope negative entries caused significant damage
+- Late afternoon entries after 13:00 produced stop losses
+- High sentiment score alone failed to predict winners
+- Tightening stop loss reduces catastrophic monitor losses
+
+### Param Changes
+
+- entry_end_hour: 15 → 14
+- rsi_buy_max: 72 → 68
+- rsi_buy_max_high_vol: 65 → 60
+- vwap_slope_min: -0.2 → 0.0
+- high_vol_position_mult: 0.5 → 0.4
+- stop_loss_pct: 3.0 → 2.5
+
+---
+
+## 2026-06-17 — DATA-QUALITY INCIDENT (retroactive note)
+
+**The learnings recorded above for 2026-06-17 are unreliable** and should not be trusted as
+strategy signal.
+
+**Cause:** the position monitor (`runPositionMonitor`) treated "symbol absent from
+`/v2/positions`" as proof a bracket leg had filled. But a market-entry bracket order does not
+appear in `/v2/positions` until it fills. Because the monitor cron (`0 * 9-15`) collided with
+the trading cycle (`0 */10 9-15`) at minute :00 on a single-threaded scheduler, the monitor ran
+sub-second after entries were placed and "closed" not-yet-filled positions at ≈entry price —
+recorded as `bracket_filled_unknown_leg`. Six of twelve "trades" were phantom no-ops.
+
+**Impact:** the W:2/L:10, ~17% win-rate, and the "sub-30 / SSRM / GM / SKYW worst losses" and
+"sub-15 worst performers" learnings are artifacts. Real outcomes that day: only EZPW (−7.52%)
+and RFIL (−6.69%) were genuine large stop-losses; AUGO (+7.05%) the one real win. The
+phantom-fill exits (SSRM −0.18%, SKYW −0.39%, TIGO +0.38%, etc.) never traded as recorded.
+
+**Fixes shipped (same commit as this note):**
+- `reconcileBracket` confirms against the actual order (`getOrder`, nested legs) before closing,
+  using the real leg fill price; freshness guard skips entries younger than
+  `bot.bracket-reconcile-grace-seconds` (90s).
+- Position-monitor cron staggered to `30 * 9-15` so it never fires in the same second as entries.
+- `LearningAgent` now excludes `bracket_filled_unknown_leg` exits from learning inputs.
+
+---

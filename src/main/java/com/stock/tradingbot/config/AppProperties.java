@@ -51,6 +51,7 @@ public record AppProperties(
         double takeProfitPct,
         double maxDailyLossPct,
         double minBuyingPower,
+        int bracketReconcileGraceSeconds,   // skip bracket-fill reconciliation for entries this fresh
 
         // ── Entry time window (ET) ──
         int entryStartHour,

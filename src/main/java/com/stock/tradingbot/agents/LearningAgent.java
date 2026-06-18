@@ -72,6 +72,12 @@ public class LearningAgent {
         String today = LocalDate.now(ET).toString();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> t : journal.load()) {
+            // Skip no-signal exits: an unknown-leg bracket close is an ambiguous near-flat
+            // reconciliation (entry/EOD), not a strategy outcome — learning from it poisons
+            // weights and rules. See the 2026-06-17 phantom-fill incident.
+            if ("bracket_filled_unknown_leg".equals(t.get("close_reason"))) {
+                continue;
+            }
             if ("CLOSE".equals(t.get("type"))
                     && String.valueOf(t.getOrDefault("timestamp", "")).startsWith(today)) {
                 Map<String, Object> summary = new LinkedHashMap<>();

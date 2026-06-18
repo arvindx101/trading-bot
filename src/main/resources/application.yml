@@ -55,6 +55,7 @@ bot:
   take-profit-pct: 5.0
   max-daily-loss-pct: 0.03
   min-buying-power: 500.0
+  bracket-reconcile-grace-seconds: 90   # a market entry can lag /v2/positions; don't mistake that for a fill
 
   # Entry time window (ET)
   entry-start-hour: 10
