@@ -57,6 +57,18 @@ public record AppProperties(
         boolean pdtSwingEnabled,            // under the equity threshold, open overnight swings instead of day trades
         double pdtEquityThreshold,          // PDT applies to margin accounts below this equity ($25k)
 
+        // ── Learning loop (post-day weight/param tuning) ──
+        boolean learningEnabled,            // master toggle for the learning agent
+        int learningMinTrades,              // min accumulated closed trades before an update runs (anti-noise)
+        int learningLookbackDays,           // max age (days) of trades pooled into a learning batch
+        double learningMaxAbsPnlPct,        // drop trades with |pnl_pct| above this as bad-tick outliers
+        double learningMaxWeightStep,       // hard ± cap on any indicator weight change per update
+        double learningRate,                // fraction of the proposed weight delta actually applied
+        double learningWeightDecay,         // each update, pull weights this fraction toward the equal-weight prior
+        boolean learningGroundedCredit,     // derive weight deltas from score↔P&L, not the LLM's labels
+        boolean learningAutoRevert,         // revert a change whose forward performance got worse
+        double learningRevertMargin,        // required avg-P&L-per-trade worsening (pct points) to trigger a revert
+
         // ── Entry time window (ET) ──
         int entryStartHour,
         int entryEndHour,

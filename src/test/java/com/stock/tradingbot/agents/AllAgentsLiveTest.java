@@ -89,11 +89,12 @@ class AllAgentsLiveTest {
                 sym, iv.compositeScore(), iv.signal(),
                 decisions.get(sym).get("action"), decisions.get(sym).get("reasoning"));
 
-        // 6) Learning agent — exercises its data path (today's closed trades) and runs safely.
-        List<Map<String, Object>> closed = learning.loadTodaysClosedTrades();
+        // 6) Learning agent — exercises its data path (recent clean trades) and runs safely.
+        List<Map<String, Object>> closed = learning.recentClosedTrades(
+                null, java.time.LocalDate.now(java.time.ZoneId.of("America/New_York")));
         assertThat(closed).isNotNull();
         assertThatNoException().isThrownBy(() -> learning.run());
-        System.out.printf("6. Learning        → %d closed trades today (tunes weights when > 0)%n",
+        System.out.printf("6. Learning        → %d recent clean trades (updates when batch is large enough)%n",
                 closed.size());
 
         // 7) Heartbeat — live portfolio progress snapshot (equity, day P&L, unrealized P&L)

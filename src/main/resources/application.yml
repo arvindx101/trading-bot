@@ -64,6 +64,21 @@ bot:
   pdt-swing-enabled: true
   pdt-equity-threshold: 25000.0
 
+  # Learning loop — post-day tuning of indicator weights + trading params. Tuned to learn from a
+  # statistically meaningful, outlier-free batch rather than a single noisy day, with code-side
+  # clamps and regularization so a bad/hallucinated suggestion can't move the policy far. Every
+  # knob is a kill-switch: set learning-enabled=false to freeze the policy entirely.
+  learning-enabled: true
+  learning-min-trades: 25            # don't update until this many clean trades have accumulated
+  learning-lookback-days: 30         # ignore trades older than this when pooling a batch
+  learning-max-abs-pnl-pct: 25.0     # |pnl_pct| above this = bad tick / anomaly → excluded
+  learning-max-weight-step: 5.0      # hard ± cap per indicator per update
+  learning-rate: 0.5                 # apply only half of each proposed weight delta (slow learner)
+  learning-weight-decay: 0.1         # shrink 10% toward equal-weight each update (anti-ossification)
+  learning-grounded-credit: true     # weight deltas from indicator-reading vs realized P&L, not LLM labels
+  learning-auto-revert: true         # roll back a change whose forward performance regressed
+  learning-revert-margin: 0.1        # revert only if avg P&L/trade dropped > 0.1 pct points
+
   # Entry time window (ET)
   entry-start-hour: 10
   entry-end-hour: 15

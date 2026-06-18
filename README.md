@@ -65,12 +65,25 @@ Risk-based: `shares = portfolio × 0.5% / ATR_per_share`, capped at `portfolio �
 
 ### Learning loop
 
-After the close, Claude reviews the day's closed trades and adjusts **indicator weights**
-(max ±5 each/day, renormalized to sum 100) and **trading params** (entry hours, RSI/VWAP
-thresholds, vol multipliers), persisted to `data/`. A freeform `strategy_memory.md` is also
-rewritten and fed back into the agents as context. No-signal exits (`bracket_filled_unknown_leg`,
-an ambiguous near-flat reconciliation) are excluded from learning so they can't skew weights or
-rules.
+After the close the bot tunes **indicator weights** and **trading params** (persisted to `data/`),
+designed to learn from signal rather than daily noise. Every step is config-gated under `bot.learning-*`
+(set `learning-enabled: false` to freeze the policy):
+
+- **Accumulate, don't day-chase.** It pools clean closed trades and only updates once
+  `learning-min-trades` (25) have accumulated since the last update; otherwise it logs
+  *"accumulating N/25"* and holds. A `data/learning_state.json` marker tracks the last-learned date.
+- **Clean inputs.** No-signal exits (`bracket_filled_unknown_leg`) and bad-tick outliers
+  (`|pnl_pct| > learning-max-abs-pnl-pct`, default 25%) are dropped before learning — e.g. a PARR
+  −50% bad print no longer poisons the policy.
+- **Grounded credit.** Each indicator's weight delta comes from its *actual entry reading vs. the
+  realized P&L* (`sign(score)·sign(pnl)` over the batch), not an LLM grading its own labels.
+  Toggle with `learning-grounded-credit`.
+- **Clamped + regularized.** Weight deltas are hard-capped at `±learning-max-weight-step`, only
+  `learning-rate` (0.5) of each is applied, and weights decay `learning-weight-decay` (10%) toward
+  equal-weight each update before renormalizing to 100. Param suggestions are clamped to hard
+  bounds **and** a max per-update step in code — the LLM can't move a param out of range.
+
+A freeform `strategy_memory.md` is also rewritten by Claude and fed back to the agents as context.
 
 ---
 
