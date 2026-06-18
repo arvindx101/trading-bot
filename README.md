@@ -1,4 +1,4 @@
-# AI Intraday Trading Bot
+yes # AI Intraday Trading Bot
 
 A multi-agent, adaptive **intraday day-trading bot** for US equities. It trades **Alpaca
 paper** (or live) and uses **Claude** for stock selection, sentiment, trade decisions, and
@@ -87,8 +87,10 @@ designed to learn from signal rather than daily noise. Every step is config-gate
   `learning-revert-margin`, the change is **auto-reverted** (`learning-auto-revert`) and logged.
   The performance log records the effect line (forward vs. baseline) every update.
 - **Persistent.** The learned files (`indicator_weights.json`, `trading_params.json`,
-  `learning_state.json`) are **untracked by git** so a deploy/checkout can't reset the tuned policy;
-  `WeightsStore`/`TradingParamsStore` seed vetted defaults when they're absent on a fresh install.
+  `learning_state.json`) are **untracked by git** so a deploy/checkout can't reset the tuned policy.
+  `WeightsStore`/`TradingParamsStore` seed vetted defaults when they're absent on a fresh install;
+  committed `data/*.json.example` files document that baseline (copy them to drop the `.example`
+  suffix if you want an explicit starting point).
 
 A freeform `strategy_memory.md` is also rewritten by Claude and fed back to the agents as context.
 
