@@ -179,6 +179,29 @@ public class AlpacaClient {
         return id;
     }
 
+    /**
+     * Attaches a server-side OCO (one-cancels-other) exit — a take-profit limit and a stop-loss
+     * stop — to an existing long position. Whichever fills cancels the other. Used to protect a
+     * swing position once it's sellable (the next session), since it was opened without a
+     * same-day-fillable stop. GTC so it persists across sessions.
+     */
+    public String placeProtectiveOco(String symbol, double qty, double stopPrice, double takeProfitPrice) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("symbol", symbol);
+        body.put("qty", fmtQty(qty));
+        body.put("side", "sell");
+        body.put("type", "limit");
+        body.put("time_in_force", "gtc");
+        body.put("order_class", "oco");
+        body.put("take_profit", Map.of("limit_price", round2(takeProfitPrice)));
+        body.put("stop_loss", Map.of("stop_price", round2(stopPrice)));
+        JsonNode n = send(post(tradingBase + "/v2/orders", body));
+        String id = n.path("id").asText();
+        log.info("Protective OCO: SELL {}x {} | SL=${} TP=${} | id={}",
+                fmtQty(qty), symbol, round2(stopPrice), round2(takeProfitPrice), id);
+        return id;
+    }
+
     public void closePosition(String symbol) {
         try {
             send(delete(tradingBase + "/v2/positions/" + enc(symbol)));

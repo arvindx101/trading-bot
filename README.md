@@ -86,15 +86,20 @@ default $25k):
 - **Equity ≥ $25k** → day-trades normally (server-side brackets, flattened at 15:55).
 - **Equity < $25k** → opens new positions as **overnight swings** instead. A position held into
   the next session is **not a day trade**, so PDT never triggers. Swing entries use a plain market
-  buy (a same-day protective stop would itself be a day trade), are **held overnight**, and become
-  sellable the next session — managed in-process by the monitor from then on.
+  buy (a same-day protective stop would itself be a day trade) and are **held overnight**.
+- **Next-session protection:** once a swing is sellable (the next session, when exiting is no
+  longer a day trade), the monitor attaches a **server-side OCO** (stop-loss + take-profit) so the
+  position is covered between ticks. If price has already breached a level by then, it exits
+  immediately instead. While that OCO is active the in-process net stands down (so it can't orphan
+  the OCO legs).
 
 Toggle with `pdt-swing-enabled` (default `true`). The same `SWING_LOCKED` machinery also backs
 cash-mode settlement (below).
 
-> ⚠️ Swing positions opened today have **no same-day stop** (any same-day exit would be a day
-> trade), so they carry intraday + overnight gap risk until the next session. That's inherent to
-> trading actively under the PDT threshold.
+> ⚠️ The only unprotected window is **the session a swing is opened** — it has no same-day stop
+> (any same-day exit would be a day trade), so it carries intraday + overnight gap risk until it
+> matures the next session and the protective OCO is attached. That residual exposure is inherent
+> to trading actively under the PDT threshold.
 
 ## Small cash-account / swing mode (settlement)
 

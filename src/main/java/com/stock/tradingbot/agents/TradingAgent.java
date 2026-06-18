@@ -110,6 +110,18 @@ public class TradingAgent {
     }
 
     /**
+     * A swing position that has matured (now sellable) but doesn't yet carry a server-side
+     * protective exit. On its first sellable session the monitor attaches a protective OCO so the
+     * position is covered between ticks. {@code true} only for SWING_LOCKED positions past their
+     * sell_after_date with no protective order yet.
+     */
+    boolean protectiveOcoNeeded(Map<String, Object> pos, LocalDate today) {
+        return "SWING_LOCKED".equals(pos.get("funding_type"))
+                && pos.get("protective_order_id") == null
+                && canSell(pos, today);
+    }
+
+    /**
      * Sell-eligibility for a SWING_LOCKED position. A position is swing-locked either by the
      * cash-mode GFV firewall (bought with unsettled funds) or by the PDT guard (opened as an
      * overnight swing on a sub-$25k account). Either way it carries a {@code sell_after_date}
@@ -361,6 +373,19 @@ public class TradingAgent {
                 continue;
             }
 
+            // A swing-locked position can't be sold the day it's opened (a same-day exit would be a
+            // day trade / GFV) — leave it; the EOD force-close holds it and it matures next session.
+            LocalDate today = nowDt.toLocalDate();
+            boolean swing = "SWING_LOCKED".equals(pos.get("funding_type"));
+            if (swing && !canSell(pos, today)) {
+                continue;
+            }
+            // Once a server-side protective exit is attached, let it manage stop/TP. Running the
+            // in-process net too would orphan the OCO legs (and risk a double sell).
+            if (pos.get("protective_order_id") != null) {
+                continue;
+            }
+
             // Layer 2: price-level safety net.
             double currentPrice;
             try {
@@ -373,6 +398,37 @@ public class TradingAgent {
             double pnlPct = (currentPrice - entryPrice) / entryPrice * 100;
             double slPct = num(pos.getOrDefault("stop_loss_pct", props.stopLossPct()));
             double tpPct = num(pos.getOrDefault("take_profit_pct", props.takeProfitPct()));
+
+            // Next-session safety: a matured swing was opened without a same-day stop. Now that
+            // selling it is no longer a day trade, attach a server-side protective OCO (stop +
+            // take-profit) so it's covered between monitor ticks. If price already breached a level,
+            // exit now instead of arming an order that would fire immediately.
+            if (protectiveOcoNeeded(pos, today)) {
+                double slPrice = num(pos.get("stop_loss_price"));
+                double tpPrice = num(pos.get("take_profit_price"));
+                if (slPrice > 0 && currentPrice <= slPrice) {
+                    log.warn("SWING STOP-LOSS: {} @ ${} ≤ SL ${} — closing.", symbol, round(currentPrice, 2), slPrice);
+                    closePosition(symbol, openPositions, currentPrice, null, "swing_stop_loss");
+                    continue;
+                }
+                if (tpPrice > 0 && currentPrice >= tpPrice) {
+                    log.info("SWING TAKE-PROFIT: {} @ ${} ≥ TP ${} — closing.", symbol, round(currentPrice, 2), tpPrice);
+                    closePosition(symbol, openPositions, currentPrice, null, "swing_take_profit");
+                    continue;
+                }
+                try {
+                    String ocoId = alpaca.placeProtectiveOco(symbol, num(pos.get("qty")), slPrice, tpPrice);
+                    pos.put("protective_order_id", ocoId);
+                    pos.put("order_id", ocoId);   // bracket-fill reconciliation reads this when the OCO fires
+                    log.info("PDT swing {} matured — attached protective OCO (SL=${} TP=${} id={}).",
+                            symbol, slPrice, tpPrice, ocoId);
+                    continue;   // now server-protected
+                } catch (RuntimeException ex) {
+                    log.warn("Protective OCO failed for {} — using in-process net this session: {}",
+                            symbol, ex.getMessage());
+                    // fall through to the in-process net below as a backstop
+                }
+            }
 
             if (pnlPct <= -slPct) {
                 log.warn("MONITOR STOP-LOSS: {} P&L={}% breached SL -{}% — closing", symbol,
