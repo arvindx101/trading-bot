@@ -82,14 +82,23 @@ public class StartupRunner implements ApplicationRunner {
             try {
                 var acct = alpaca.getAccount();
                 if (!acct.isCashAccount()) {
-                    log.warn("account-mode=cash but Alpaca reports a MARGIN account (multiplier={}). "
-                            + "Swing/GFV logic assumes a cash account — verify your account type.",
+                    // Refuse to run: cash-mode logic (GFV/settlement firewall) assumes a cash
+                    // account, and a margin account is subject to FINRA Pattern-Day-Trader rules
+                    // (≤3 day trades / 5 business days under $25k). Trading this intraday strategy
+                    // on a margin account would trip PDT. Abort rather than silently mismatch.
+                    log.error("FATAL: account-mode=cash but Alpaca reports a MARGIN account "
+                            + "(multiplier={}). This intraday strategy would trip Pattern-Day-Trader "
+                            + "rules on margin. Convert the Alpaca account to cash, or set "
+                            + "account-mode=standard if you accept PDT exposure. Aborting.",
                             acct.multiplier());
-                } else {
-                    log.info("Cash-account swing mode active (multiplier=1).");
+                    System.exit(1);
                 }
+                log.info("Cash-account mode active (multiplier=1) — PDT rules do not apply.");
             } catch (RuntimeException e) {
-                log.warn("Could not verify account type: {}", e.getMessage());
+                // A transient API error must not brick startup, but we also must not trade blind:
+                // warn loudly so the mismatch can't pass silently.
+                log.warn("Could not verify Alpaca account type for cash-mode PDT check: {} "
+                        + "— proceeding, but confirm the account is cash (multiplier=1).", e.getMessage());
             }
         }
 

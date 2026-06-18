@@ -27,7 +27,7 @@ class AppPropertiesTest {
         assertThat(props.entryStartHour()).isEqualTo(10);
         assertThat(props.entryEndHour()).isEqualTo(15);
         assertThat(props.compositeScoreThreshold()).isEqualTo(15.0);
-        assertThat(props.maxStockPrice()).isEqualTo(200.0);
+        assertThat(props.maxStockPrice()).isEqualTo(300.0);
         assertThat(props.barsLookback()).isEqualTo(100);
         assertThat(props.alpacaPaperUrl()).isEqualTo("https://paper-api.alpaca.markets");
     }

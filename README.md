@@ -76,9 +76,14 @@ rules.
 
 ## Small cash-account / swing mode
 
-Enable with `account-mode: cash`. This makes the bot safe on a **small US cash account** by
-never committing a **good-faith violation** (selling stock bought with unsettled proceeds
-before they settle T+1):
+Enable with `account-mode: cash` (the default). A **cash account is exempt from Pattern Day
+Trader rules**, so this intraday strategy isn't capped at 3 day trades / 5 business days — the
+right structure for a sub-$25k account. On startup the bot **verifies the Alpaca account is
+actually a cash account** (`multiplier == 1`) and **aborts** if it reports margin, so the config
+can't silently mismatch the broker and leave you PDT-exposed.
+
+Cash mode also keeps the bot safe by never committing a **good-faith violation** (selling stock
+bought with unsettled proceeds before they settle T+1):
 
 - A **settlement ledger** (`data/cash_ledger.json`) tracks settled cash + pending T+1 lots.
 - A buy funded entirely by **settled** cash is *day-tradeable* (normal bracket, flattened EOD).
@@ -88,7 +93,8 @@ before they settle T+1):
 - Swing positions use a plain market entry (a protective stop that could fill the same day
   would itself be a violation) and are managed in-process once sellable.
 
-> This is opt-in. The default `standard` mode is the classic intraday day-trader.
+> `standard` mode is the classic intraday day-trader — use it only on a margin account with
+> ≥ $25k equity (otherwise PDT applies and is not enforced in `standard` mode).
 
 ---
 
@@ -255,6 +261,8 @@ data/     runtime state
 - **Pattern Day Trader (PDT):** a US **margin** account under **$25,000** is limited to 3 day
   trades per rolling 5 business days — this bot blows past that. Day-trade freely only with
   ≥ $25k margin equity, or use a **cash account** + `account-mode: cash` (no PDT, but T+1
-  settlement limits how fast capital recycles).
+  settlement limits how fast capital recycles). **The bot defaults to `account-mode: cash` and
+  aborts at startup if the Alpaca account is not actually a cash account**, so a misconfigured
+  margin account can't silently run PDT-exposed.
 - **Live trading is off by default.** Flip `live-trading: true` only when you understand the
   above and have verified everything on paper.

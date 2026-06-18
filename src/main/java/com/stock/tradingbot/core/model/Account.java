@@ -12,7 +12,7 @@ public record Account(
         @JsonProperty("cash") double cash,
         @JsonProperty("multiplier") String multiplier
 ) {
-    /** Cash accounts report multiplier "1"; margin accounts "2"/"4". */
+    /** Cash accounts report multiplier "1"; margin accounts "2"/"4". PDT rules apply only to margin. */
     public boolean isCashAccount() {
         return "1".equals(multiplier);
     }

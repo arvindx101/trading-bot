@@ -26,7 +26,10 @@ bot:
   live-trading: false                # true → real-money endpoint (paper by default)
 
   # Account / swing mode
-  account-mode: standard             # standard | "cash" enables small-account swing behavior
+  # cash = a cash brokerage account: PDT (pattern-day-trader) rules do NOT apply, so the
+  # intraday strategy isn't capped at 3 day trades / 5 business days. Requires the *Alpaca*
+  # account to actually be a cash account (multiplier "1") — StartupRunner aborts if it isn't.
+  account-mode: cash                 # standard | "cash" enables small-account swing behavior + PDT exemption
   swing-min-composite: 40.0          # only open an unsettled-funded swing position above this
   swing-min-confidence: 70.0
 
@@ -41,7 +44,7 @@ bot:
   # Ticker limits
   max-tickers-direct: 50
   watch-list-max: 15
-  max-stock-price: 200.0
+  max-stock-price: 300.0
 
   # Claude cost controls
   claude-batch-size: 5
