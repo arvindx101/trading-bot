@@ -158,29 +158,36 @@ public class IndicatorEngine {
 
     // ── Composite score (returns {rawScore, confidence}) ──────────────────────
 
-    private static double[] composite(Map<String, Double> v, Map<String, Double> weights) {
-        double price = v.get("current_price");
-        double vwap = v.get("vwap");
-        double atrRaw = v.get("atr");
+    /**
+     * Per-indicator directional sub-scores in [-1, 1], keyed by indicator-weight name. The
+     * composite is the weighted average of these. Exposed (and null-safe via defaults) so the
+     * learning agent can ground each indicator's credit on the actual entry reading vs. realized
+     * P&L, rather than on an LLM's after-the-fact labels. (OBV uses the internal {@code obv_trend}
+     * key, which isn't persisted on a trade record, so it reads 0/neutral when reconstructed.)
+     */
+    public static Map<String, Double> indicatorScores(Map<String, Double> v) {
+        double price = v.getOrDefault("current_price", 0.0);
+        double vwap = v.getOrDefault("vwap", 0.0);
+        double atrRaw = v.getOrDefault("atr", 0.0);
         double atr = (atrRaw != 0.0) ? atrRaw : 1.0;
 
         double sVwap = clamp((price - vwap) / (atr * 2 + 1e-9));
-        double sRsi = clamp((v.get("rsi") - 50) / 25);
-        double sMacd = clamp(v.get("macd_hist") / (atr * 0.1 + 1e-9));
+        double sRsi = clamp((v.getOrDefault("rsi", 50.0) - 50) / 25);
+        double sMacd = clamp(v.getOrDefault("macd_hist", 0.0) / (atr * 0.1 + 1e-9));
 
-        double bbUpper = v.get("bb_upper");
-        double bbLower = v.get("bb_lower");
+        double bbUpper = v.getOrDefault("bb_upper", 0.0);
+        double bbLower = v.getOrDefault("bb_lower", 0.0);
         double bbRange = bbUpper - bbLower;
         double sBb = bbRange > 0
                 ? clamp(2 * (price - (bbUpper + bbLower) / 2) / (bbRange + 1e-9)) : 0.0;
 
-        double sEma = clamp((v.get("ema9") - v.get("ema21")) / (price * 0.005 + 1e-9));
-        double sAtr = 0.0;
-        double sDailyVol = clamp(v.get("daily_volume_trend"));
-        double sVwapStd = clamp(v.get("vwap_slope") / 0.5);
-        double sStoch = clamp((v.get("stoch_k") - v.get("stoch_d")) / 30);
-        double sRsiSlope = clamp(v.get("rsi_slope") / 15);
-        double sObv = clamp(v.get("obv_trend"));
+        double sEma = clamp((v.getOrDefault("ema9", 0.0) - v.getOrDefault("ema21", 0.0))
+                / (price * 0.005 + 1e-9));
+        double sDailyVol = clamp(v.getOrDefault("daily_volume_trend", 0.0));
+        double sVwapStd = clamp(v.getOrDefault("vwap_slope", 0.0) / 0.5);
+        double sStoch = clamp((v.getOrDefault("stoch_k", 0.0) - v.getOrDefault("stoch_d", 0.0)) / 30);
+        double sRsiSlope = clamp(v.getOrDefault("rsi_slope", 0.0) / 15);
+        double sObv = clamp(v.getOrDefault("obv_trend", 0.0));
 
         Map<String, Double> scores = new LinkedHashMap<>();
         scores.put("VWAP", sVwap);
@@ -190,11 +197,15 @@ public class IndicatorEngine {
         scores.put("EMA 9/21 Crossover", sEma);
         scores.put("Bollinger Bands", sBb);
         scores.put("VWAP StdDev Bands", sVwapStd);
-        scores.put("ATR", sAtr);
+        scores.put("ATR", 0.0);
         scores.put("Stochastic Oscillator", sStoch);
         scores.put("OBV", sObv);
         scores.put("RSI Slope", sRsiSlope);
+        return scores;
+    }
 
+    private static double[] composite(Map<String, Double> v, Map<String, Double> weights) {
+        Map<String, Double> scores = indicatorScores(v);
         double totalW = weights.values().stream().mapToDouble(Double::doubleValue).sum();
         double weighted = 0.0;
         for (String k : SIGNAL_KEYS) {
@@ -202,7 +213,7 @@ public class IndicatorEngine {
         }
         double raw = totalW > 0 ? (weighted / totalW) * 100 : 0.0;
 
-        double volConfMult = clip(v.get("daily_volume_ratio"), 0.5, 1.5);
+        double volConfMult = clip(v.getOrDefault("daily_volume_ratio", 1.0), 0.5, 1.5);
         double confidence = Math.min(100.0, Math.abs(raw) * volConfMult);
         return new double[]{raw, confidence};
     }
