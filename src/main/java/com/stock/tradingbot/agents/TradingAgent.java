@@ -6,6 +6,7 @@ import com.stock.tradingbot.config.AppProperties;
 import com.stock.tradingbot.core.AlpacaClient;
 import com.stock.tradingbot.core.IndicatorEngine;
 import com.stock.tradingbot.core.IndicatorValues;
+import com.stock.tradingbot.core.model.Account;
 import com.stock.tradingbot.core.model.Bar;
 import com.stock.tradingbot.core.model.BracketOrderResult;
 import com.stock.tradingbot.core.model.OrderInfo;
@@ -14,6 +15,7 @@ import com.stock.tradingbot.llm.ClaudeApiException;
 import com.stock.tradingbot.llm.ClaudeClient;
 import com.stock.tradingbot.llm.ClaudeClient.SystemBlock;
 import com.stock.tradingbot.llm.JsonExtract;
+import com.stock.tradingbot.market.MarketCalendar;
 import com.stock.tradingbot.market.SettlementLedger;
 import com.stock.tradingbot.market.TradingParamsStore;
 import com.stock.tradingbot.market.VixRegime;
@@ -61,6 +63,7 @@ public class TradingAgent {
     private final PositionRepository positions;
     private final TradeJournal journal;
     private final SettlementLedger ledger;
+    private final MarketCalendar calendar;
     private final ObjectMapper mapper;
 
     // Circuit breaker: set on a hard Claude API error so we stop hammering a dead API.
@@ -71,7 +74,7 @@ public class TradingAgent {
                         ClaudeClient claude, IndicatorEngine engine, VixRegime vixRegime,
                         TradingParamsStore tradingParams, WeightsStore weightsStore,
                         PositionRepository positions, TradeJournal journal, SettlementLedger ledger,
-                        ObjectMapper mapper) {
+                        MarketCalendar calendar, ObjectMapper mapper) {
         this.props = props;
         this.paths = paths;
         this.store = store;
@@ -84,6 +87,7 @@ public class TradingAgent {
         this.positions = positions;
         this.journal = journal;
         this.ledger = ledger;
+        this.calendar = calendar;
         this.mapper = mapper;
     }
 
@@ -92,13 +96,27 @@ public class TradingAgent {
     }
 
     /**
-     * GFV firewall: in cash mode a SWING_LOCKED position (bought with unsettled funds) cannot
-     * be sold before its settle date. Returns true when the position may legally be sold today.
+     * PDT guard. Alpaca has no cash accounts — every account is margin, so FINRA Pattern Day
+     * Trader rules apply: a margin account under $25k equity may make at most 3 day trades per
+     * rolling 5 business days. To trade actively under that ceiling we don't day-trade at all —
+     * new entries are opened as <b>overnight swings</b> (held into the next session), and a
+     * position closed on a later day is not a "day trade", so PDT never triggers. At/above the
+     * equity threshold the bot day-trades normally. {@code equity == portfolio_value} on Alpaca.
+     */
+    boolean pdtSwingMode(Account account) {
+        return props.pdtSwingEnabled()
+                && !account.isCashAccount()
+                && account.portfolioValue() < props.pdtEquityThreshold();
+    }
+
+    /**
+     * Sell-eligibility for a SWING_LOCKED position. A position is swing-locked either by the
+     * cash-mode GFV firewall (bought with unsettled funds) or by the PDT guard (opened as an
+     * overnight swing on a sub-$25k account). Either way it carries a {@code sell_after_date}
+     * and must not be sold before it — selling earlier would be a good-faith violation (cash)
+     * or a same-day round trip / day trade (PDT). Returns true when it may be sold today.
      */
     boolean canSell(Map<String, Object> pos, LocalDate today) {
-        if (!cashMode()) {
-            return true;
-        }
         if (!"SWING_LOCKED".equals(pos.get("funding_type"))) {
             return true;
         }
@@ -466,6 +484,14 @@ public class TradingAgent {
         double portfolioValue = account.portfolioValue();
         double buyingPower = account.buyingPower();
 
+        // Verify account size before trading: under $25k a margin account can't day-trade
+        // (PDT), so new entries are opened as overnight swings instead of same-day round trips.
+        boolean pdtSwing = pdtSwingMode(account);
+        if (pdtSwing) {
+            log.info("PDT swing mode: equity ${} < ${} — new entries held overnight (no day trades).",
+                    round(portfolioValue, 2), props.pdtEquityThreshold());
+        }
+
         if (cashMode()) {
             ledger.initIfAbsent(account.cash());
             ledger.rollMatured(LocalDate.now(ET));
@@ -621,8 +647,15 @@ public class TradingAgent {
                         }
                     }
 
-                    // SWING_LOCKED can't carry a protective sell order pre-settlement (would GFV) →
-                    // plain market buy, monitored in-process; otherwise a server-side bracket.
+                    // PDT guard: under $25k, open as an overnight swing so it isn't a day trade.
+                    if (pdtSwing && !"SWING_LOCKED".equals(fundingType)) {
+                        fundingType = "SWING_LOCKED";
+                        sellAfter = calendar.nextTradingDay(LocalDate.now(ET)).toString();
+                    }
+
+                    // SWING_LOCKED can't carry a same-day protective sell order (a same-day fill
+                    // would be a GFV in cash mode / a day trade under PDT) → plain market buy,
+                    // managed in-process from the next session; otherwise a server-side bracket.
                     double slPrice;
                     double tpPrice;
                     String orderId;

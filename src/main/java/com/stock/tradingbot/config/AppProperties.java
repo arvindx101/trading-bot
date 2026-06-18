@@ -53,6 +53,10 @@ public record AppProperties(
         double minBuyingPower,
         int bracketReconcileGraceSeconds,   // skip bracket-fill reconciliation for entries this fresh
 
+        // ── Pattern Day Trader (FINRA) guard ──
+        boolean pdtSwingEnabled,            // under the equity threshold, open overnight swings instead of day trades
+        double pdtEquityThreshold,          // PDT applies to margin accounts below this equity ($25k)
+
         // ── Entry time window (ET) ──
         int entryStartHour,
         int entryEndHour,

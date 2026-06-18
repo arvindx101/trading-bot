@@ -26,10 +26,7 @@ bot:
   live-trading: false                # true → real-money endpoint (paper by default)
 
   # Account / swing mode
-  # cash = a cash brokerage account: PDT (pattern-day-trader) rules do NOT apply, so the
-  # intraday strategy isn't capped at 3 day trades / 5 business days. Requires the *Alpaca*
-  # account to actually be a cash account (multiplier "1") — StartupRunner aborts if it isn't.
-  account-mode: cash                 # standard | "cash" enables small-account swing behavior + PDT exemption
+  account-mode: standard             # standard | "cash" enables cash-account GFV/settlement firewall
   swing-min-composite: 40.0          # only open an unsettled-funded swing position above this
   swing-min-confidence: 70.0
 
@@ -59,6 +56,13 @@ bot:
   max-daily-loss-pct: 0.03
   min-buying-power: 500.0
   bracket-reconcile-grace-seconds: 90   # a market entry can lag /v2/positions; don't mistake that for a fill
+
+  # Pattern Day Trader (FINRA) guard. Alpaca has no cash accounts — every account is margin, so a
+  # sub-$25k account is capped at 3 day trades / 5 business days. Below the threshold the bot opens
+  # overnight swings instead of same-day round trips (a swing isn't a day trade → PDT never fires);
+  # at/above it, the bot day-trades normally. Equity is checked fresh each cycle.
+  pdt-swing-enabled: true
+  pdt-equity-threshold: 25000.0
 
   # Entry time window (ET)
   entry-start-hour: 10

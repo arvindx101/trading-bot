@@ -74,16 +74,33 @@ rules.
 
 ---
 
-## Small cash-account / swing mode
+## PDT guard — automatic swing mode under $25k
 
-Enable with `account-mode: cash` (the default). A **cash account is exempt from Pattern Day
-Trader rules**, so this intraday strategy isn't capped at 3 day trades / 5 business days — the
-right structure for a sub-$25k account. On startup the bot **verifies the Alpaca account is
-actually a cash account** (`multiplier == 1`) and **aborts** if it reports margin, so the config
-can't silently mismatch the broker and leave you PDT-exposed.
+Alpaca has **no cash accounts** — every account is margin, so FINRA's Pattern Day Trader rule
+applies: a sub-$25k account may make at most **3 day trades per rolling 5 business days**. This
+intraday strategy would blow past that on day one.
 
-Cash mode also keeps the bot safe by never committing a **good-faith violation** (selling stock
-bought with unsettled proceeds before they settle T+1):
+The bot handles this automatically. **Each cycle it checks account equity** (`pdt-equity-threshold`,
+default $25k):
+
+- **Equity ≥ $25k** → day-trades normally (server-side brackets, flattened at 15:55).
+- **Equity < $25k** → opens new positions as **overnight swings** instead. A position held into
+  the next session is **not a day trade**, so PDT never triggers. Swing entries use a plain market
+  buy (a same-day protective stop would itself be a day trade), are **held overnight**, and become
+  sellable the next session — managed in-process by the monitor from then on.
+
+Toggle with `pdt-swing-enabled` (default `true`). The same `SWING_LOCKED` machinery also backs
+cash-mode settlement (below).
+
+> ⚠️ Swing positions opened today have **no same-day stop** (any same-day exit would be a day
+> trade), so they carry intraday + overnight gap risk until the next session. That's inherent to
+> trading actively under the PDT threshold.
+
+## Small cash-account / swing mode (settlement)
+
+`account-mode: cash` enables the **good-faith-violation firewall** for a true cash account (never
+selling stock bought with unsettled proceeds before they settle T+1). *Note: Alpaca doesn't
+currently offer cash accounts — this is for brokers that do, or future Alpaca cash accounts.*
 
 - A **settlement ledger** (`data/cash_ledger.json`) tracks settled cash + pending T+1 lots.
 - A buy funded entirely by **settled** cash is *day-tradeable* (normal bracket, flattened EOD).
@@ -93,8 +110,8 @@ bought with unsettled proceeds before they settle T+1):
 - Swing positions use a plain market entry (a protective stop that could fill the same day
   would itself be a violation) and are managed in-process once sellable.
 
-> `standard` mode is the classic intraday day-trader — use it only on a margin account with
-> ≥ $25k equity (otherwise PDT applies and is not enforced in `standard` mode).
+> `standard` mode (the default) is the classic intraday day-trader, with the PDT swing guard
+> above applied automatically when equity is under $25k.
 
 ---
 
@@ -258,11 +275,10 @@ data/     runtime state
 
 ## Risk & account rules
 
-- **Pattern Day Trader (PDT):** a US **margin** account under **$25,000** is limited to 3 day
-  trades per rolling 5 business days — this bot blows past that. Day-trade freely only with
-  ≥ $25k margin equity, or use a **cash account** + `account-mode: cash` (no PDT, but T+1
-  settlement limits how fast capital recycles). **The bot defaults to `account-mode: cash` and
-  aborts at startup if the Alpaca account is not actually a cash account**, so a misconfigured
-  margin account can't silently run PDT-exposed.
+- **Pattern Day Trader (PDT):** Alpaca has **no cash accounts** — every account is margin, so a
+  US account under **$25,000** is limited to 3 day trades per rolling 5 business days, and 1x /
+  no-margin does **not** exempt it. The bot enforces this automatically: **under $25k it opens
+  overnight swings instead of day trades** (a swing isn't a day trade → PDT never fires); at/above
+  $25k it day-trades normally. See "PDT guard — automatic swing mode under $25k" above.
 - **Live trading is off by default.** Flip `live-trading: true` only when you understand the
   above and have verified everything on paper.

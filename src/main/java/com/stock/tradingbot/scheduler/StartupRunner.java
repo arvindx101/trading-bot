@@ -78,28 +78,22 @@ public class StartupRunner implements ApplicationRunner {
             System.exit(1);
         }
 
-        if ("cash".equalsIgnoreCase(props.accountMode())) {
-            try {
-                var acct = alpaca.getAccount();
-                if (!acct.isCashAccount()) {
-                    // Refuse to run: cash-mode logic (GFV/settlement firewall) assumes a cash
-                    // account, and a margin account is subject to FINRA Pattern-Day-Trader rules
-                    // (≤3 day trades / 5 business days under $25k). Trading this intraday strategy
-                    // on a margin account would trip PDT. Abort rather than silently mismatch.
-                    log.error("FATAL: account-mode=cash but Alpaca reports a MARGIN account "
-                            + "(multiplier={}). This intraday strategy would trip Pattern-Day-Trader "
-                            + "rules on margin. Convert the Alpaca account to cash, or set "
-                            + "account-mode=standard if you accept PDT exposure. Aborting.",
-                            acct.multiplier());
-                    System.exit(1);
-                }
-                log.info("Cash-account mode active (multiplier=1) — PDT rules do not apply.");
-            } catch (RuntimeException e) {
-                // A transient API error must not brick startup, but we also must not trade blind:
-                // warn loudly so the mismatch can't pass silently.
-                log.warn("Could not verify Alpaca account type for cash-mode PDT check: {} "
-                        + "— proceeding, but confirm the account is cash (multiplier=1).", e.getMessage());
+        // Log the account size / PDT posture once at startup. Alpaca has no cash accounts, so a
+        // sub-$25k margin account is PDT-capped; the trading cycle handles this by opening swings
+        // instead of day trades (see TradingAgent.pdtSwingMode). This is just visibility.
+        try {
+            var acct = alpaca.getAccount();
+            if (props.pdtSwingEnabled() && !acct.isCashAccount()
+                    && acct.portfolioValue() < props.pdtEquityThreshold()) {
+                log.info("PDT: equity ${} < ${} on a margin account — trading in SWING mode "
+                        + "(overnight holds, no day trades) to stay PDT-compliant.",
+                        round(acct.portfolioValue(), 2), props.pdtEquityThreshold());
+            } else {
+                log.info("PDT: equity ${} — day-trading allowed (no PDT swing constraint).",
+                        round(acct.portfolioValue(), 2));
             }
+        } catch (RuntimeException e) {
+            log.warn("Could not verify account size for PDT check: {}", e.getMessage());
         }
 
         watchdog.start();
