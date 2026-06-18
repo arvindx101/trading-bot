@@ -113,4 +113,13 @@ class LearningAgentTest {
         loser.put("entry_indicators", Map.of("rsi", 75.0));
         assertThat(agent.groundedDeltas(List.of(loser)).get("RSI")).isLessThan(0.0);
     }
+
+    // ── fix 5: a change that regressed forward gets reverted (margin 0.1) ──
+
+    @Test
+    void regressedTriggersOnlyOnWorseForwardPerformance() {
+        assertThat(agent.regressed(0.0, 0.5)).isTrue();    // 0.0 < 0.5 − 0.1 → revert
+        assertThat(agent.regressed(0.45, 0.5)).isFalse();  // within margin → keep
+        assertThat(agent.regressed(0.6, 0.5)).isFalse();   // improved → keep
+    }
 }

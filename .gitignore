@@ -17,6 +17,13 @@ daily_closed.json
 research_report.json
 cash_ledger.json
 
+# ── Learned policy + state (runtime-mutable; untracked so deploys/checkouts don't
+#    reset what the learning loop has tuned). WeightsStore/TradingParamsStore seed
+#    sensible defaults when these are absent. ───────────────────────────────────
+indicator_weights.json
+trading_params.json
+learning_state.json
+
 # ── Daily generated files (rebuilt at startup) ────────────────────────────────
 watch_list.txt
 daily_tradeable.txt

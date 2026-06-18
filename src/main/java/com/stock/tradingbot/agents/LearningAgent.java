@@ -150,6 +150,31 @@ public class LearningAgent {
         VixRegimeData regime = vixRegime.load();
         BatchStats stats = statsOf(batch);
 
+        // Effect tracking + auto-revert: this batch is the forward window for the last applied
+        // change. If forward performance regressed vs. the metric the change was meant to beat,
+        // restore the prior policy and skip a fresh change this cycle.
+        Double priorMetric = state.get("metric_at_change") instanceof Number n ? n.doubleValue() : null;
+        if (props.learningAutoRevert() && state.get("prev_weights") != null && priorMetric != null) {
+            if (regressed(stats.avgPnlPct(), priorMetric)) {
+                Map<String, Double> prevW = loadDoubleMap(state.get("prev_weights"));
+                Map<String, Object> prevP = asMap(state.get("prev_params"));
+                if (!prevW.isEmpty()) {
+                    weightsStore.save(prevW);
+                }
+                if (!prevP.isEmpty()) {
+                    tradingParams.save(new LinkedHashMap<>(prevP));
+                }
+                log.warn("Learning AUTO-REVERT: forward avg P&L {}% < baseline {}% − margin {} over {} "
+                        + "trades — restored the prior policy.", stats.avgPnlPct(), priorMetric,
+                        props.learningRevertMargin(), stats.trades());
+                appendRevertLog(today.toString(), stats, priorMetric);
+                clearPending(today);
+                return;   // don't stack a new change on top of a revert
+            }
+            log.info("Learning: last change validated — forward avg P&L {}% ≥ baseline {}% over {} trades.",
+                    stats.avgPnlPct(), priorMetric, stats.trades());
+        }
+
         List<Map<String, Object>> summarized = batch.stream().map(LearningAgent::summarize).toList();
         Map<String, Object> analysis = analyze(today.toString(), regime, summarized, currentWeights, currentParams);
         if (analysis == null) {
@@ -182,12 +207,18 @@ public class LearningAgent {
         tradingParams.save(newParams);
         log.info(changed.isEmpty() ? "Trading params unchanged." : "Trading params updated: " + String.join(", ", changed));
 
-        appendPerformanceLog(today.toString(), regime, analysis, stats, changed);
+        appendPerformanceLog(today.toString(), regime, analysis, stats, changed, priorMetric);
         updateStrategyMemory(analysis, newWeights, newParams, regime);
-        markLearned(today);
+        // Checkpoint the pre-change policy + the metric this change must beat next time (fix 5).
+        markChange(today, currentWeights, currentParams, stats.avgPnlPct());
 
         log.info("Learning complete on {} trades. W:{}/L:{} | win {}% | P&L ${} | params changed: {}",
                 stats.trades(), stats.wins(), stats.losses(), stats.winRatePct(), stats.totalPnlDollar(), changed.size());
+    }
+
+    /** A change regressed if forward avg P&L/trade fell below its baseline by more than the margin. */
+    boolean regressed(double forwardAvgPnl, double baselineAvgPnl) {
+        return forwardAvgPnl < baselineAvgPnl - props.learningRevertMargin();
     }
 
     // ── credit assignment & updates ─────────────────────────────────────────────
@@ -331,7 +362,7 @@ public class LearningAgent {
     }
 
     private void appendPerformanceLog(String today, VixRegimeData regime, Map<String, Object> analysis,
-                                      BatchStats stats, List<String> changed) {
+                                      BatchStats stats, List<String> changed, Double priorMetric) {
         StringBuilder sb = new StringBuilder();
         sb.append("\n## ").append(today).append("\n\n");
         sb.append(String.format(java.util.Locale.US,
@@ -343,6 +374,12 @@ public class LearningAgent {
                 stats.totalPnlDollar(), stats.avgPnlPct()));
         sb.append(String.format(java.util.Locale.US, "**Credit mode:** %s%n",
                 props.learningGroundedCredit() ? "grounded (score↔P&L)" : "llm"));
+        if (priorMetric != null) {
+            sb.append(String.format(java.util.Locale.US,
+                    "**Effect since last change:** avg P&L/trade %+.3f%% vs %+.3f%% at change → %s%n",
+                    stats.avgPnlPct(), priorMetric,
+                    stats.avgPnlPct() >= priorMetric ? "improved/held" : "worse (within revert margin)"));
+        }
         sb.append("\n### Strategy Learnings\n\n");
         for (Object lesson : asList(analysis.get("strategy_learnings"))) {
             sb.append("- ").append(lesson).append("\n");
@@ -388,10 +425,32 @@ public class LearningAgent {
         return store.readJson(stateFile(), new TypeReference<>() {}, LinkedHashMap::new);
     }
 
-    void markLearned(LocalDate today) {
-        Map<String, Object> state = loadState();
+    /** Record an applied change: advance the learned marker and checkpoint the pre-change policy. */
+    void markChange(LocalDate today, Map<String, Double> prevWeights,
+                    Map<String, Object> prevParams, double metricAtChange) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("last_learned_at", today.toString());
+        state.put("last_change_at", today.toString());
+        state.put("metric_at_change", metricAtChange);
+        state.put("prev_weights", prevWeights);
+        state.put("prev_params", prevParams);
+        store.writeJson(stateFile(), state);
+    }
+
+    /** Consume the batch (advance the marker) and drop the pending checkpoint — no double-revert. */
+    void clearPending(LocalDate today) {
+        Map<String, Object> state = new LinkedHashMap<>();
         state.put("last_learned_at", today.toString());
         store.writeJson(stateFile(), state);
+    }
+
+    private void appendRevertLog(String today, BatchStats stats, double baseline) {
+        String note = String.format(java.util.Locale.US,
+                "\n## %s — AUTO-REVERT\n\nForward avg P&L/trade %+.3f%% over %d trades fell below the "
+                + "%+.3f%% baseline the last change was meant to beat → prior weights/params restored.\n\n---\n",
+                today, stats.avgPnlPct(), stats.trades(), baseline);
+        String existing = store.readText(paths.indicatorPerformanceLog(), "# Indicator Performance Log\n");
+        store.writeText(paths.indicatorPerformanceLog(), existing + note);
     }
 
     // ── helpers ──
@@ -437,6 +496,11 @@ public class LearningAgent {
             }
         }
         return out;
+    }
+
+    /** A persisted weights map (from learning_state.json) back to Map&lt;String,Double&gt;. */
+    private static Map<String, Double> loadDoubleMap(Object o) {
+        return toDoubleMap(asMap(o));
     }
 
     private String json(Object o) {

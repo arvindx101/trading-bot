@@ -82,6 +82,13 @@ designed to learn from signal rather than daily noise. Every step is config-gate
   `learning-rate` (0.5) of each is applied, and weights decay `learning-weight-decay` (10%) toward
   equal-weight each update before renormalizing to 100. Param suggestions are clamped to hard
   bounds **and** a max per-update step in code — the LLM can't move a param out of range.
+- **Self-correcting.** Each change checkpoints the prior policy and the avg-P&L/trade it must beat;
+  the next batch is its forward window. If forward avg P&L regresses by more than
+  `learning-revert-margin`, the change is **auto-reverted** (`learning-auto-revert`) and logged.
+  The performance log records the effect line (forward vs. baseline) every update.
+- **Persistent.** The learned files (`indicator_weights.json`, `trading_params.json`,
+  `learning_state.json`) are **untracked by git** so a deploy/checkout can't reset the tuned policy;
+  `WeightsStore`/`TradingParamsStore` seed vetted defaults when they're absent on a fresh install.
 
 A freeform `strategy_memory.md` is also rewritten by Claude and fed back to the agents as context.
 
