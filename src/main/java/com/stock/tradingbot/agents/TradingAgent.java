@@ -293,8 +293,9 @@ public class TradingAgent {
 
     void closePosition(String symbol, Map<String, Map<String, Object>> openPositions,
                        double currentPrice, IndicatorValues iv, String reason) {
-        Map<String, Object> pos;
         ReentrantLock lock = positions.lock();
+
+        // 1) Snapshot under lock — do NOT mutate state until the broker confirms the sell.
         lock.lock();
         try {
             Map<String, Map<String, Object>> disk = positions.loadOpenPositions();
@@ -308,14 +309,34 @@ public class TradingAgent {
                         symbol, disk.get(symbol).get("sell_after_date"));
                 return;     // hold the position; selling now would be a good-faith violation
             }
-            pos = disk.remove(symbol);
-            openPositions.remove(symbol);
-            positions.saveOpenPositions(disk);
         } finally {
             lock.unlock();
         }
 
-        alpaca.closePosition(symbol);
+        // 2) Sell first. Only record a close if the broker actually executed it — otherwise the
+        //    local journal/state would diverge from the broker (e.g. shares still held_for_orders
+        //    by a live bracket → HTTP 403). On rejection, keep the position and let the bracket
+        //    (or the next monitor tick) handle it.
+        if (!alpaca.closePosition(symbol)) {
+            log.warn("closePosition {}: broker rejected the sell — keeping position (bracket/retry handles it).",
+                    symbol);
+            return;
+        }
+
+        // 3) Confirmed sold — now remove from state and journal the close.
+        Map<String, Object> pos;
+        lock.lock();
+        try {
+            Map<String, Map<String, Object>> disk = positions.loadOpenPositions();
+            pos = disk.remove(symbol);
+            openPositions.remove(symbol);
+            if (pos == null) {
+                return;     // concurrently removed after our sell
+            }
+            positions.saveOpenPositions(disk);
+        } finally {
+            lock.unlock();
+        }
         recordSettlementSale(currentPrice * num(pos.get("qty")));
         Map<String, Object> record = journal.buildCloseRecord(
                 symbol, pos, currentPrice, reason, OffsetDateTime.now(ET).toString(), iv);
@@ -430,14 +451,32 @@ public class TradingAgent {
                 }
             }
 
-            if (pnlPct <= -slPct) {
-                log.warn("MONITOR STOP-LOSS: {} P&L={}% breached SL -{}% — closing", symbol,
-                        round(pnlPct, 2), slPct);
-                closePosition(symbol, openPositions, currentPrice, null, "monitor_stop_loss");
-            } else if (pnlPct >= tpPct) {
-                log.info("MONITOR TAKE-PROFIT: {} P&L={}% hit TP {}% — closing", symbol,
-                        round(pnlPct, 2), tpPct);
-                closePosition(symbol, openPositions, currentPrice, null, "monitor_take_profit");
+            boolean stop = pnlPct <= -slPct;
+            boolean takeProfit = pnlPct >= tpPct;
+            if (stop || takeProfit) {
+                // Bad-tick guard: IEX quotes can return a stale/erroneous print (e.g. a large-cap
+                // "down 7%" in 30s). Confirm the breach with a second quote before acting, and use
+                // that fresher quote as the exit price.
+                double confirm;
+                try {
+                    confirm = alpaca.getLatestPrice(symbol);
+                } catch (RuntimeException ex) {
+                    log.warn("Position monitor: confirm price for {} failed: {}", symbol, ex.getMessage());
+                    continue;
+                }
+                double confirmPnl = (confirm - entryPrice) / entryPrice * 100;
+                if (stop && confirmPnl <= -slPct) {
+                    log.warn("MONITOR STOP-LOSS: {} P&L={}% (confirmed {}%) breached SL -{}% — closing",
+                            symbol, round(pnlPct, 2), round(confirmPnl, 2), slPct);
+                    closePosition(symbol, openPositions, confirm, null, "monitor_stop_loss");
+                } else if (takeProfit && confirmPnl >= tpPct) {
+                    log.info("MONITOR TAKE-PROFIT: {} P&L={}% (confirmed {}%) hit TP {}% — closing",
+                            symbol, round(pnlPct, 2), round(confirmPnl, 2), tpPct);
+                    closePosition(symbol, openPositions, confirm, null, "monitor_take_profit");
+                } else {
+                    log.warn("Ignoring unconfirmed {} breach for {}: {}% then {}% (likely bad tick).",
+                            stop ? "stop" : "take-profit", symbol, round(pnlPct, 2), round(confirmPnl, 2));
+                }
             }
         }
         positions.saveOpenPositions(openPositions);
@@ -789,37 +828,57 @@ public class TradingAgent {
 
     public void forceCloseAll() {
         log.info("Force-closing all positions @ 3:55 PM ET");
-        alpaca.cancelAllOrders();
+        // Cancelling orders is best-effort: a failure here must NOT abort the flatten (a prior
+        // outage left positions naked overnight when this threw). Proceed regardless.
+        try {
+            alpaca.cancelAllOrders();
+        } catch (RuntimeException ex) {
+            log.warn("Force-close: cancelAllOrders failed ({}) — flattening positions anyway.", ex.getMessage());
+        }
         Map<String, Map<String, Object>> openPositions = positions.loadOpenPositions();
         Map<String, Map<String, Object>> kept = new LinkedHashMap<>();
         for (Map.Entry<String, Map<String, Object>> e : new ArrayList<>(openPositions.entrySet())) {
             String symbol = e.getKey();
             Map<String, Object> pos = e.getValue();
-            // Cash mode: hold swing-locked positions overnight (can't sell pre-settlement).
-            if (!canSell(pos, LocalDate.now(ET))) {
-                kept.put(symbol, pos);
-                log.info("EOD hold {} — swing position, sellable on {}.", symbol, pos.get("sell_after_date"));
-                continue;
-            }
-            double price;
             try {
-                price = alpaca.getLatestPrice(symbol);
+                // Cash/PDT swing: hold swing-locked positions (can't sell pre-settlement / would be a day trade).
+                if (!canSell(pos, LocalDate.now(ET))) {
+                    kept.put(symbol, pos);
+                    log.info("EOD hold {} — swing position, sellable on {}.", symbol, pos.get("sell_after_date"));
+                    continue;
+                }
+                double price;
+                try {
+                    price = alpaca.getLatestPrice(symbol);
+                } catch (RuntimeException ex) {
+                    price = num(pos.get("entry_price"));
+                    log.warn("Could not get price for {} — using entry price.", symbol);
+                }
+                if (!alpaca.closePosition(symbol)) {
+                    kept.put(symbol, pos);   // keep so we don't lose track; reconcile/next session retries
+                    log.warn("EOD close {} rejected by broker — keeping in state for reconciliation.", symbol);
+                    continue;
+                }
+                recordSettlementSale(price * num(pos.get("qty")));
+                Map<String, Object> record = journal.buildCloseRecord(
+                        symbol, pos, price, "end_of_day_force_close", OffsetDateTime.now(ET).toString(), null);
+                journal.append(record);
+                log.info("EOD close {}: P&L={}% (${})", symbol, record.get("pnl_pct"), record.get("pnl_dollar"));
             } catch (RuntimeException ex) {
-                price = num(pos.get("entry_price"));
-                log.warn("Could not get price for {} — using entry price.", symbol);
+                kept.put(symbol, pos);   // never drop a position from state on an error
+                log.error("Force-close error for {}: {} — keeping it for reconciliation.", symbol, ex.toString());
             }
-            alpaca.closePosition(symbol);
-            recordSettlementSale(price * num(pos.get("qty")));
-            Map<String, Object> record = journal.buildCloseRecord(
-                    symbol, pos, price, "end_of_day_force_close", OffsetDateTime.now(ET).toString(), null);
-            journal.append(record);
-            log.info("EOD close {}: P&L={}% (${})", symbol, record.get("pnl_pct"), record.get("pnl_dollar"));
         }
         if (kept.isEmpty()) {
-            alpaca.closeAllPositions();
+            // Belt-and-suspenders: flatten any broker position we don't have locally (orphans).
+            try {
+                alpaca.closeAllPositions();
+            } catch (RuntimeException ex) {
+                log.warn("Force-close: closeAllPositions sweep failed: {}", ex.getMessage());
+            }
         }
         positions.saveOpenPositions(kept);
-        log.info("All eligible positions force-closed.{}", kept.isEmpty() ? "" : " " + kept.size() + " swing held.");
+        log.info("Force-close done.{}", kept.isEmpty() ? " All flat." : " " + kept.size() + " kept (swing/held/retry).");
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────

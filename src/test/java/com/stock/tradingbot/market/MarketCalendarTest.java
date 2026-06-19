@@ -29,4 +29,18 @@ class MarketCalendarTest {
         assertThat(new MarketCalendar(alpaca).nextTradingDay(LocalDate.of(2026, 6, 12)))
                 .isEqualTo(LocalDate.of(2026, 6, 15));
     }
+
+    @Test
+    void isTradingDayHonorsHolidayCalendar() {
+        AlpacaClient alpaca = mock(AlpacaClient.class);
+        MarketCalendar cal = new MarketCalendar(alpaca);
+        LocalDate juneteenth = LocalDate.of(2026, 6, 19);   // Friday, market holiday
+        LocalDate normal = LocalDate.of(2026, 6, 18);        // Thursday, open
+
+        when(alpaca.getCalendarDates(juneteenth, juneteenth)).thenReturn(List.of());          // closed
+        when(alpaca.getCalendarDates(normal, normal)).thenReturn(List.of(normal));            // open
+
+        assertThat(cal.isTradingDay(juneteenth)).isFalse();
+        assertThat(cal.isTradingDay(normal)).isTrue();
+    }
 }

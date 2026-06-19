@@ -8,12 +8,14 @@ import com.stock.tradingbot.agents.WatchListAgent;
 import com.stock.tradingbot.config.AppProperties;
 import com.stock.tradingbot.core.AlpacaClient;
 import com.stock.tradingbot.core.model.Position;
+import com.stock.tradingbot.market.MarketCalendar;
 import com.stock.tradingbot.market.VixRegime;
 import com.stock.tradingbot.market.VolatilityScreener;
 import com.stock.tradingbot.ops.Watchdog;
 import com.stock.tradingbot.persistence.BotPaths;
 import com.stock.tradingbot.persistence.StateStore;
 import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
@@ -44,12 +46,14 @@ public class JobScheduler {
     private final LearningAgent learning;
     private final PositionRepository positions;
     private final AlpacaClient alpaca;
+    private final MarketCalendar marketCalendar;
     private final Watchdog watchdog;
 
     public JobScheduler(AppProperties props, BotPaths paths, StateStore store,
                         VolatilityScreener screener, VixRegime vixRegime, WatchListAgent watchList,
                         ResearchAgent research, TradingAgent trading, LearningAgent learning,
-                        PositionRepository positions, AlpacaClient alpaca, Watchdog watchdog) {
+                        PositionRepository positions, AlpacaClient alpaca, MarketCalendar marketCalendar,
+                        Watchdog watchdog) {
         this.props = props;
         this.paths = paths;
         this.store = store;
@@ -61,7 +65,13 @@ public class JobScheduler {
         this.learning = learning;
         this.positions = positions;
         this.alpaca = alpaca;
+        this.marketCalendar = marketCalendar;
         this.watchdog = watchdog;
+    }
+
+    /** Market-holiday gate: cron fires on weekdays, but Juneteenth/Thanksgiving/etc. are closed. */
+    private boolean marketClosedToday() {
+        return !marketCalendar.isTradingDay(LocalDate.now(ET));
     }
 
     /** True on weekdays between 9:30 AM and 3:55 PM ET. */
@@ -79,18 +89,28 @@ public class JobScheduler {
 
     @Scheduled(cron = "0 45 8 * * MON-FRI", zone = Z)
     public void jobVolatilityScreener() {
+        if (marketClosedToday()) {
+            log.info("Market closed today (holiday) — skipping volatility screener.");
+            return;
+        }
         log.info("━━━ VOLATILITY SCREENER ━━━");
         screener.run();
     }
 
     @Scheduled(cron = "0 55 8 * * MON-FRI", zone = Z)
     public void jobVixRegime() {
+        if (marketClosedToday()) {
+            return;
+        }
         log.info("━━━ VIX REGIME ━━━");
         vixRegime.fetch();
     }
 
     @Scheduled(cron = "0 0 9 * * MON-FRI", zone = Z)
     public void jobWatchList() {
+        if (marketClosedToday()) {
+            return;
+        }
         log.info("━━━ WATCH LIST AGENT ━━━");
         positions.resetDailyClosed();
         watchList.run();
@@ -98,13 +118,16 @@ public class JobScheduler {
 
     @Scheduled(cron = "0 15 9 * * MON-FRI", zone = Z)
     public void jobResearch() {
+        if (marketClosedToday()) {
+            return;
+        }
         log.info("━━━ RESEARCH AGENT ━━━");
         research.run(researchWatchList());
     }
 
     @Scheduled(cron = "0 */10 9-15 * * MON-FRI", zone = Z)
     public void jobTrading() {
-        if (!withinTradingWindow(ZonedDateTime.now(ET))) {
+        if (marketClosedToday() || !withinTradingWindow(ZonedDateTime.now(ET))) {
             return;
         }
         log.info("━━━ TRADING CYCLE ━━━");
@@ -116,7 +139,7 @@ public class JobScheduler {
     // in reconcileBracket() is the real guard against phantom fills; this is defense in depth.
     @Scheduled(cron = "30 * 9-15 * * MON-FRI", zone = Z)
     public void jobPositionMonitor() {
-        if (!withinTradingWindow(ZonedDateTime.now(ET))) {
+        if (marketClosedToday() || !withinTradingWindow(ZonedDateTime.now(ET))) {
             return;
         }
         trading.runPositionMonitor();
@@ -124,12 +147,18 @@ public class JobScheduler {
 
     @Scheduled(cron = "0 55 15 * * MON-FRI", zone = Z)
     public void jobForceClose() {
+        if (marketClosedToday()) {
+            return;   // nothing opened today; can't trade on a holiday anyway
+        }
         log.info("━━━ FORCE CLOSE ALL POSITIONS ━━━");
         trading.forceCloseAll();
     }
 
     @Scheduled(cron = "0 15 16 * * MON-FRI", zone = Z)
     public void jobLearning() {
+        if (marketClosedToday()) {
+            return;
+        }
         log.info("━━━ LEARNING AGENT ━━━");
         learning.run();
     }

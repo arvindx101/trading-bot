@@ -202,12 +202,15 @@ public class AlpacaClient {
         return id;
     }
 
-    public void closePosition(String symbol) {
+    /** Liquidates a position at market. Returns true only if the broker accepted the close. */
+    public boolean closePosition(String symbol) {
         try {
             send(delete(tradingBase + "/v2/positions/" + enc(symbol)));
             log.info("Position closed: {}", symbol);
+            return true;
         } catch (RuntimeException e) {
             log.warn("Could not close {}: {}", symbol, e.getMessage());
+            return false;
         }
     }
 

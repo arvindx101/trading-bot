@@ -19,6 +19,20 @@ public class MarketCalendar {
         this.alpaca = alpaca;
     }
 
+    /**
+     * True if {@code date} is a trading day per Alpaca's calendar (honors market holidays such as
+     * Juneteenth, Thanksgiving, etc.). Falls back to a weekday check if the calendar can't be
+     * fetched — that fallback does NOT know holidays, so the live calendar is preferred.
+     */
+    public boolean isTradingDay(LocalDate date) {
+        try {
+            return alpaca.getCalendarDates(date, date).contains(date);
+        } catch (RuntimeException e) {
+            DayOfWeek dow = date.getDayOfWeek();
+            return dow != DayOfWeek.SATURDAY && dow != DayOfWeek.SUNDAY;
+        }
+    }
+
     /** The next trading day strictly after {@code date} (T+1 settlement date). */
     public LocalDate nextTradingDay(LocalDate date) {
         try {
