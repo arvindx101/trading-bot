@@ -217,16 +217,24 @@ function renderLivePositions(snap){
   const open=snap.market_open;
   st.innerHTML=open ? '<span class="pill on">market open · live prices</span>'
     : '<span class="pill" style="background:var(--panel2);color:var(--amber)">market closed · "Current" = last close</span>';
+  let totCost=0, totMkt=0, totPnl=0;
   const rows=snap.positions.map(p=>{
     const latestCell = open ? `$${num(p.latest_price)}` : '<span class="small neu">— closed</span>';
+    const cost = (p.avg_entry||0)*(p.qty||0);
+    totCost+=cost; totMkt+=p.market_value||0; totPnl+=p.unrealized_pl||0;
     return `<tr><td><b>${p.symbol}</b></td><td>${num(p.qty,0)}</td><td>$${num(p.avg_entry)}</td>
+      <td>$${num(cost)}</td>
       <td>$${num(p.current_price)}</td>
       <td>${latestCell}</td>
       <td>$${num(p.market_value)}</td>
       <td class="${cls(p.unrealized_pl)}">${sign(p.unrealized_pl)} (${sign(p.unrealized_plpc)}%)</td></tr>`;
   }).join('');
-  el.innerHTML=`<table><tr><th>Symbol</th><th>Qty</th><th>Avg entry</th><th>Current</th><th>Latest${open?'':' / AH'}</th><th>Mkt value</th><th>Unrealized P&L</th></tr>${rows}</table>
-    <div class="small" style="margin-top:4px">Updated ${snap.time} ET. "Current" is Alpaca's mark (the last close when the market is shut). "Latest" is the most recent quote and is shown only during market hours — the free IEX feed's after-hours quotes are unreliable, so it's hidden when closed.</div>`;
+  const totPct = totCost? totPnl/totCost*100 : 0;
+  const foot=`<tr style="font-weight:600;border-top:2px solid var(--line)"><td>Total</td><td></td><td></td>
+      <td>$${num(totCost)}</td><td></td><td></td><td>$${num(totMkt)}</td>
+      <td class="${cls(totPnl)}">${sign(totPnl)} (${sign(totPct)}%)</td></tr>`;
+  el.innerHTML=`<table><tr><th>Symbol</th><th>Qty</th><th>Avg entry</th><th>Cost basis</th><th>Current</th><th>Latest${open?'':' / AH'}</th><th>Mkt value</th><th>Unrealized P&L</th></tr>${rows}${foot}</table>
+    <div class="small" style="margin-top:4px">Updated ${snap.time} ET. <b>Cost basis</b> = avg entry × qty (what you paid). "Current" is Alpaca's mark (the last close when the market is shut). "Latest" is the most recent quote, shown only during market hours — the free IEX feed's after-hours quotes are unreliable, so it's hidden when closed.</div>`;
 }
 async function loadOverview(){
   let snap=null; try{ snap=await getJSON('data/account_snapshot.json'); }catch(e){}
@@ -309,12 +317,13 @@ async function loadPositions(){
   const rows=keys.map(k=>{const p=pos[k], lp=live[k]||{};
     const latestCell = open ? (lp.latest_price!=null?'$'+num(lp.latest_price):'—') : '<span class="small neu">— closed</span>';
     return `<tr><td><b>${k}</b></td><td>${num(p.qty,0)}</td><td>$${num(p.entry_price)}</td>
+    <td>$${num((p.entry_price||0)*(p.qty||0))}</td>
     <td>${lp.current_price!=null?'$'+num(lp.current_price):'—'}</td>
     <td>${latestCell}</td>
     <td class="${cls(lp.unrealized_pl)}">${lp.unrealized_pl!=null?sign(lp.unrealized_pl)+' ('+sign(lp.unrealized_plpc)+'%)':'—'}</td>
     <td>$${num(p.stop_loss_price)} (${num(p.stop_loss_pct,1)}%)</td><td>$${num(p.take_profit_price)} (${num(p.take_profit_pct,1)}%)</td>
     <td class="small">${(p.entry_time||'').slice(0,16).replace('T',' ')}</td></tr>`;}).join('');
-  $('posTable').innerHTML=`<table><tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Current</th><th>Latest/AH</th><th>Unrealized</th><th>Stop</th><th>Target</th><th>Entered</th></tr>${rows}</table>${mkt}`;
+  $('posTable').innerHTML=`<table><tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Cost basis</th><th>Current</th><th>Latest/AH</th><th>Unrealized</th><th>Stop</th><th>Target</th><th>Entered</th></tr>${rows}</table>${mkt}`;
 }
 
 // ─────────────────────────── lessons ───────────────────────────
