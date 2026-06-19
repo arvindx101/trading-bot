@@ -103,6 +103,7 @@ public class StartupRunner implements ApplicationRunner {
         watchdog.start();
         reconcilePositions();
         catchupMissedAgents();
+        jobs.refreshAccountSnapshot();   // write account_snapshot.json now so the dashboard isn't stale on restart
         log.info("Bot is live.");
     }
 

@@ -171,6 +171,16 @@ public class JobScheduler {
 
     @Scheduled(cron = "0 */30 * * * MON-FRI", zone = Z)
     public void jobHeartbeat() {
+        refreshAccountSnapshot();
+        watchdog.beat();
+    }
+
+    /**
+     * Logs the heartbeat and writes account_snapshot.json (account + live per-position prices).
+     * Runs on the 30-min schedule and once at startup, so the dashboard never shows a stale
+     * snapshot right after a restart.
+     */
+    public void refreshAccountSnapshot() {
         String now = ZonedDateTime.now(ET).toLocalTime().withNano(0).toString();
         int n = positions.loadOpenPositions().size();
         try {
@@ -206,7 +216,6 @@ public class JobScheduler {
         } catch (RuntimeException e) {
             log.info("♥ HEARTBEAT {} ET | open: {} (account snapshot unavailable: {})", now, n, e.getMessage());
         }
-        watchdog.beat();
     }
 
     private static String fmt(double v) {
