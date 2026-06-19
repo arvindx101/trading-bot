@@ -82,6 +82,7 @@
 <div class="layout">
   <nav id="nav">
     <a data-s="overview" class="active">P&amp;L / Today</a>
+    <a data-s="decisions">Why it Traded</a>
     <a data-s="positions">Open Positions</a>
     <a data-s="lessons">Lessons Learned</a>
     <a data-s="params">Parameters</a>
@@ -97,6 +98,14 @@
       <div class="note" id="pnlNote"></div>
       <h3>Today's trades</h3>
       <div id="todayTrades"></div>
+    </section>
+
+    <section id="decisions">
+      <h2>Why it Traded <span class="small" id="decDate"></span></h2>
+      <p class="lead">For every stock traded in a session: <b>why it was selected</b> (screener → Claude's watch list → research/sentiment), <b>why it was bought</b> (Claude's reasoning + the parameters and indicator signals that passed), and <b>why it exited</b> (target, stop, Claude, or a forced close).</p>
+      <div style="margin-bottom:14px">Session: <select id="decSelect" style="background:var(--panel2);color:var(--txt);border:1px solid var(--line);padding:6px 10px;border-radius:6px"></select></div>
+      <div id="decSummary"></div>
+      <div id="decCards"></div>
     </section>
 
     <section id="positions">
@@ -364,10 +373,123 @@ Edit **\`data/tickers.txt\`** — one symbol per line, uppercase. Add liquid nam
     : '<div class="err">tickers.txt not found.</div>';
 }
 
+// ─────────────────────────── why it traded (decisions) ───────────────────────────
+const EXIT_DOC={
+  monitor_stop_loss:['🛑 Stop-loss hit','neg','Price fell to the −stop% level; the monitor sold to cap the loss.'],
+  monitor_take_profit:['🎯 Take-profit hit','pos','Price reached the +target%; the monitor banked the gain.'],
+  bracket_stop_loss_filled:['🛑 Bracket stop-loss','neg','The server-side stop leg of the bracket order filled.'],
+  bracket_take_profit_filled:['🎯 Bracket take-profit','pos','The server-side take-profit leg of the bracket order filled.'],
+  bracket_filled_unknown_leg:['Bracket filled (leg unconfirmed)','neu','Closed via a bracket leg the bot could not classify (legacy edge case; no longer learned from).'],
+  end_of_day_force_close:['⏰ Force-closed (EOD)','neu','Flattened at 3:55 PM ET — the bot never holds day-trades overnight.'],
+  claude_decision:['🤖 Claude closed it','neu','Claude judged the thesis had changed and chose to close the position.'],
+  swing_stop_loss:['🛑 Swing stop-loss','neg','A matured overnight-swing position hit its stop.'],
+  swing_take_profit:['🎯 Swing take-profit','pos','A matured overnight-swing position hit its target.'],
+  bracket_filled_while_bot_offline:['Closed while bot offline','neu','A bracket leg filled while the bot was down; reconciled at startup.']
+};
+const sigPill = s => `<span class="pill ${s==='C'?'on':s==='I'?'off':''}" style="${s==='N'?'background:var(--panel2);color:var(--muted)':''};margin-right:4px" title="${s==='C'?'confirming':s==='I'?'contradicting':'neutral'}">${s}</span>`;
+
+async function fetchDay(date){
+  const out={research:{},watch:[],tradeable:[],regime:null};
+  try{ out.research=await getJSON(`data/${date}/research_report.json`); }catch(e){}
+  try{ out.watch=(await getText(`data/${date}/watch_list.txt`)).split('\n').map(s=>s.trim()).filter(Boolean); }catch(e){}
+  try{ out.tradeable=(await getText(`data/${date}/daily_tradeable.txt`)).split('\n').map(s=>s.trim()).filter(Boolean); }catch(e){}
+  try{ out.regime=await getJSON(`data/${date}/vix_regime.json`); }catch(e){}
+  return out;
+}
+
+function gate(ok,label,detail){ return `<span class="pill ${ok?'on':'off'}" style="margin:2px 4px 2px 0">${ok?'✓':'✗'} ${label}</span><span class="small">${detail}</span><br>`; }
+
+let JOURNAL=[], PARAMS={};
+async function loadDecisions(){
+  try{ JOURNAL=await getJSON('data/trade_journal.json'); }catch(e){ JOURNAL=[]; }
+  try{ PARAMS=await getJSON('data/trading_params.json'); }catch(e){ PARAMS={}; }
+  const dates=[...new Set(JOURNAL.filter(t=>t.type==='BUY'&&t.timestamp).map(t=>t.timestamp.slice(0,10)))].sort().reverse();
+  const sel=$('decSelect');
+  sel.innerHTML=dates.map(d=>`<option value="${d}">${d}</option>`).join('') || '<option>no sessions</option>';
+  sel.onchange=()=>renderDecisions(sel.value);
+  if(dates.length) renderDecisions(dates[0]);
+  else { $('decCards').innerHTML='<div class="note">No BUY decisions in the journal yet.</div>'; $('decSummary').innerHTML=''; }
+}
+
+async function renderDecisions(date){
+  $('decDate').textContent='— '+date;
+  const day=await fetchDay(date);
+  const buys=JOURNAL.filter(t=>t.type==='BUY'&&(t.timestamp||'').startsWith(date));
+
+  // session summary
+  const regime=day.regime?day.regime.regime:'?';
+  $('decSummary').innerHTML=`<div class="cards">
+    <div class="card"><div class="k">Regime</div><div class="v" style="font-size:18px">${regime}</div><div class="small">${day.regime?('VIX '+num(day.regime.vix_current,1)+' · SPY '+sign(day.regime.spy_change_pct)+'%'):''}</div></div>
+    <div class="card"><div class="k">Screened universe</div><div class="v" style="font-size:18px">${day.tradeable.length}</div><div class="small">ranked tradeable</div></div>
+    <div class="card"><div class="k">Claude watch list</div><div class="v" style="font-size:18px">${day.watch.length}</div><div class="small">focus picks</div></div>
+    <div class="card"><div class="k">Bought</div><div class="v" style="font-size:18px">${buys.length}</div><div class="small">of the watch list</div></div></div>
+    <div class="note">Funnel: <b>${day.tradeable.length}</b> screened by volatility/liquidity → Claude focused on <b>${day.watch.length}</b> → research scored them → <b>${buys.length}</b> passed every entry filter and were bought.</div>`;
+
+  if(!buys.length){ $('decCards').innerHTML='<div class="note">No stocks were bought this session.</div>'; return; }
+
+  const highVol = regime==='HIGH_VOL'||regime==='CRISIS';
+  const rsiMax = highVol ? PARAMS.rsi_buy_max_high_vol : PARAMS.rsi_buy_max;
+
+  $('decCards').innerHTML = buys.map(b=>{
+    const sym=b.symbol, iv=b.indicators||{}, r=day.research[sym]||null;
+    const close=JOURNAL.find(t=>t.type==='CLOSE'&&t.symbol===sym&&(t.timestamp||'')>=b.timestamp);
+    // outcome badge
+    let badge,exitHtml;
+    if(close){
+      const e=EXIT_DOC[close.close_reason]||[close.close_reason,'neu',''];
+      const held=(new Date(close.timestamp)-new Date(b.timestamp));
+      const heldStr=held>0?Math.round(held/60000)+' min':'—';
+      badge=`<span class="pill ${e[1]==='pos'?'on':e[1]==='neg'?'off':''}" style="${e[1]==='neu'?'background:var(--panel2);color:var(--amber)':''}">${close.pnl_dollar>=0?'+':''}$${num(close.pnl_dollar)} (${sign(close.pnl_pct)}%)</span>`;
+      exitHtml=`<div style="margin-top:10px"><b>3 · Why it exited</b><br>
+        <span style="font-size:15px">${e[0]}</span> <span class="small">— ${e[2]}</span><br>
+        <span class="small">Entry $${num(close.entry_price)} → exit $${num(close.exit_price)} · held ${heldStr} · P&L <span class="${cls(close.pnl_dollar)}">${sign(close.pnl_dollar)} (${sign(close.pnl_pct)}%)</span>${close.exit_composite_score!=null?' · exit composite '+num(close.exit_composite_score,1):''}</span></div>`;
+    } else {
+      badge=`<span class="pill" style="background:var(--panel2);color:var(--accent)">HELD (open)</span>`;
+      exitHtml=`<div style="margin-top:10px"><b>3 · Why it exited</b><br><span class="small">Still open — not yet closed.</span></div>`;
+    }
+    // selection
+    const selLines=[];
+    selLines.push(`${day.tradeable.includes(sym)?'✓':'·'} on the screener's tradeable list &nbsp; ${day.watch.includes(sym)?'✓ Claude put it on the watch list':'(not on watch list)'}`);
+    let resHtml='<span class="small">No research record.</span>';
+    if(r){ resHtml=`Sentiment: <b class="${r.sentiment_score>0?'pos':r.sentiment_score<0?'neg':''}">${r.sentiment_label} (${r.sentiment_score>0?'+':''}${r.sentiment_score})</b>
+      ${r.key_catalyst?`<br>📈 <b>Catalyst:</b> ${r.key_catalyst}`:''}
+      ${r.risk_flag?`<br>⚠️ <b>Risk:</b> ${r.risk_flag}`:''}
+      ${r.divergence_alert?`<br>🔀 <b>Divergence:</b> ${r.divergence_alert}`:''}
+      ${r.summary?`<br><span class="small">${r.summary}</span>`:''}`; }
+    // buy gates
+    const hr=+(b.timestamp||'').slice(11,13);
+    const slope=(b.vwap_slope!=null?b.vwap_slope:iv.vwap_slope);
+    const gates=
+      gate(iv.rsi!=null && iv.rsi<=rsiMax, `RSI ${num(iv.rsi,1)} ≤ ${rsiMax}`, highVol?'(high-vol gate)':'(momentum zone, not overbought)')+
+      gate(slope!=null && slope>=PARAMS.vwap_slope_min, `VWAP slope ${num(slope,3)} ≥ ${PARAMS.vwap_slope_min}`, '(trend not down)')+
+      gate(hr>=PARAMS.entry_start_hour && hr<PARAMS.entry_end_hour, `Entry ${(b.timestamp||'').slice(11,16)} in ${PARAMS.entry_start_hour}:00–${PARAMS.entry_end_hour}:00`, '(entry window)')+
+      gate(b.composite_score>0, `Composite ${sign(b.composite_score)}`, '(weighted indicator score)');
+    // indicator signals
+    const sig=b.indicator_signals||{};
+    const sigHtml=Object.keys(sig).length?Object.entries(sig).map(([k,v])=>`${sigPill(v)}${k}`).join(' &nbsp; '):'<span class="small">—</span>';
+
+    return `<details class="param" ${buys.length<=4?'open':''}>
+      <summary style="cursor:pointer;display:flex;align-items:center;gap:12px">
+        <span class="name" style="font-size:16px">${sym}</span> ${badge}
+        <span class="small" style="margin-left:auto">bought ${(b.timestamp||'').slice(11,16)} · ${num(b.qty,0)} sh @ $${num(b.price)}</span>
+      </summary>
+      <div style="margin-top:12px"><b>1 · Why it was selected</b><br>
+        <span class="small">${selLines[0]}</span><div style="margin-top:6px">${resHtml}</div></div>
+      <div style="margin-top:12px"><b>2 · Why it was bought</b> <span class="small">— Claude confidence ${num(b.claude_confidence,0)}% · regime ${b.vix_regime||regime}</span><br>
+        <blockquote style="margin:6px 0">🤖 ${b.claude_reasoning||'(no reasoning recorded)'}</blockquote>
+        <div style="margin:6px 0">${gates}</div>
+        <div class="small" style="margin-top:4px">Indicator reads at entry (Claude's tag): ${sigHtml}
+          <br><span style="color:var(--muted)">C = confirming · I = contradicting · N = neutral</span></div>
+        <div class="small" style="margin-top:4px">Stop $${num(b.stop_loss_price)} (−${num(b.stop_loss_pct,1)}%) · Target $${num(b.take_profit_price)} (+${num(b.take_profit_pct,1)}%) · Sentiment ${b.sentiment_score>0?'+':''}${b.sentiment_score}</div></div>
+      ${exitHtml}
+    </details>`;
+  }).join('');
+}
+
 // ─────────────────────────── load all ───────────────────────────
 async function loadAll(){
   $('updated').textContent='updated '+new Date().toLocaleTimeString();
-  await Promise.allSettled([loadOverview(),loadPositions(),loadLessons(),loadParams(),loadWeights(),loadTickers()]);
+  await Promise.allSettled([loadOverview(),loadDecisions(),loadPositions(),loadLessons(),loadParams(),loadWeights(),loadTickers()]);
   loadConfig();
 }
 loadAll();
