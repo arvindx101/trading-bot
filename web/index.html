@@ -397,11 +397,16 @@ const EXIT_DOC={
 const sigPill = s => `<span class="pill ${s==='C'?'on':s==='I'?'off':''}" style="${s==='N'?'background:var(--panel2);color:var(--muted)':''};margin-right:4px" title="${s==='C'?'confirming':s==='I'?'contradicting':'neutral'}">${s}</span>`;
 
 async function fetchDay(date){
-  const out={research:{},watch:[],tradeable:[],regime:null};
+  const out={research:{},watch:[],tradeable:[],regime:null,reasonMap:{},hasReasoning:false};
   try{ out.research=await getJSON(`data/${date}/research_report.json`); }catch(e){}
   try{ out.watch=(await getText(`data/${date}/watch_list.txt`)).split('\n').map(s=>s.trim()).filter(Boolean); }catch(e){}
   try{ out.tradeable=(await getText(`data/${date}/daily_tradeable.txt`)).split('\n').map(s=>s.trim()).filter(Boolean); }catch(e){}
   try{ out.regime=await getJSON(`data/${date}/vix_regime.json`); }catch(e){}
+  try{
+    const wr=await getJSON(`data/${date}/watch_list_reasoning.json`);
+    if(Array.isArray(wr.candidates)){ out.hasReasoning=true;
+      wr.candidates.forEach(c=>out.reasonMap[c.symbol]=c); }
+  }catch(e){}
   return out;
 }
 
@@ -458,6 +463,8 @@ async function renderDecisions(date){
     // selection
     const selLines=[];
     selLines.push(`${day.tradeable.includes(sym)?'✓':'·'} on the screener's tradeable list &nbsp; ${day.watch.includes(sym)?'✓ Claude put it on the watch list':'(not on watch list)'}`);
+    const wlr=day.reasonMap[sym];
+    if(wlr&&wlr.reason) selLines.push(`🤖 <b>Watch-list pick:</b> ${wlr.reason}`);
     let resHtml='<span class="small">No research record.</span>';
     if(r){ resHtml=`Sentiment: <b class="${r.sentiment_score>0?'pos':r.sentiment_score<0?'neg':''}">${r.sentiment_label} (${r.sentiment_score>0?'+':''}${r.sentiment_score})</b>
       ${r.key_catalyst?`<br>📈 <b>Catalyst:</b> ${r.key_catalyst}`:''}
@@ -482,7 +489,7 @@ async function renderDecisions(date){
         <span class="small" style="margin-left:auto">bought ${(b.timestamp||'').slice(11,16)} · ${num(b.qty,0)} sh @ $${num(b.price)}</span>
       </summary>
       <div style="margin-top:12px"><b>1 · Why it was selected</b><br>
-        <span class="small">${selLines[0]}</span><div style="margin-top:6px">${resHtml}</div></div>
+        <span class="small">${selLines.join('<br>')}</span><div style="margin-top:6px">${resHtml}</div></div>
       <div style="margin-top:12px"><b>2 · Why it was bought</b> <span class="small">— Claude confidence ${num(b.claude_confidence,0)}% · regime ${b.vix_regime||regime}</span><br>
         <blockquote style="margin:6px 0">🤖 ${b.claude_reasoning||'(no reasoning recorded)'}</blockquote>
         <div style="margin:6px 0">${gates}</div>
@@ -562,8 +569,16 @@ async function renderNotPicked(date){
     ${notBought.length?notBought.map(reasonCard).join(''):'<div class="note">Every watch-list stock was bought.</div>'}
 
     <h3 style="margin-top:22px">Screened but not chosen for Claude's focus list <span class="small">(${screenedNotFocused.length})</span></h3>
-    <p class="small" style="margin-top:-6px">These ranked into the day's tradeable set, but Claude did not include them in the ~15-name watch list (the per-stock exclusion reason isn't persisted).</p>
-    <div>${screenedNotFocused.length?screenedNotFocused.map(s=>`<span class="tk">${s}</span>`).join(''):'<span class="small">—</span>'}</div>
+    <p class="small" style="margin-top:-6px">These ranked into the day's tradeable set, but Claude left them off the ~15-name watch list.${day.hasReasoning?' Claude\'s per-candidate reason is shown below.':' (Per-stock reason not recorded for this session — older log.)'}</p>
+    ${screenedNotFocused.length ? (day.hasReasoning
+       ? screenedNotFocused.map(s=>{const c=day.reasonMap[s]||{};
+           const mx=(c.vol_spike!=null)?`<span class="small">vol×${num(c.vol_spike,2)} · ATR ${num(c.atr_pct,1)}% · gap ${sign(c.gap_pct)}%</span>`:'';
+           return `<details class="param"><summary style="cursor:pointer;display:flex;align-items:center;gap:12px">
+             <span class="name" style="font-size:15px">${s}</span>
+             <span class="pill off">not focused</span><span style="margin-left:auto">${mx}</span></summary>
+             <div style="margin-top:8px">🤖 ${c.reason||'(no reason recorded)'}</div></details>`;}).join('')
+       : `<div>${screenedNotFocused.map(s=>`<span class="tk">${s}</span>`).join('')}</div>`)
+     : '<div class="note">Every screened stock made the watch list.</div>'}
 
     <h3 style="margin-top:22px">Not screened in <span class="small">(${notScreened.length})</span></h3>
     <p class="small" style="margin-top:-6px">In the universe (<code>tickers.txt</code>) but ranked below the cut by the volatility/liquidity screener, or filtered (e.g. price &gt; max-stock-price).</p>

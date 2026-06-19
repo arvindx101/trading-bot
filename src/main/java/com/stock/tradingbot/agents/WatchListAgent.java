@@ -73,22 +73,22 @@ public class WatchListAgent {
         String memory = store.readText(paths.strategyMemoryFile(), "");
         List<SystemBlock> system = new ArrayList<>();
         system.add(SystemBlock.cached(
-                "Select 10–15 stocks for intraday trading. Prefer vol_spike>1.5, atr_pct>1.5%, "
-                + "notable gap_pct.\nOutput a JSON array of ticker symbols only. No other text.\n"
-                + "Example: [\"AAPL\",\"TSLA\"]"));
+                "Select 10–15 stocks for intraday trading from the candidates. Prefer vol_spike>1.5, "
+                + "atr_pct>1.5%, notable gap_pct.\n"
+                + "Output JSON only: {\"picks\":[\"SYM\",...],"
+                + "\"reasons\":{\"SYM\":\"<=12 words: why picked, or why skipped\"}}.\n"
+                + "Give a reason for EVERY candidate (picked and not). No text outside the JSON."));
         if (!memory.isEmpty()) {
             system.add(SystemBlock.cached("Strategy memory:\n" + memory));
         }
 
         List<String> watchList;
+        Map<String, String> reasons = new LinkedHashMap<>();
         try {
             String user = "Stocks:\n" + mapper.writeValueAsString(scored) + "\n\nPick 10–15.";
-            String text = claude.create(150, system, user).text();
-            String arr = JsonExtract.array(text);
-            if (arr != null) {
-                List<String> picks = mapper.readValue(arr, new TypeReference<List<String>>() {});
-                watchList = new ArrayList<>(picks.stream().map(String::toUpperCase).toList());
-            } else {
+            String text = claude.create(1200, system, user).text();
+            watchList = parsePicks(text, reasons);
+            if (watchList == null) {
                 watchList = fallback(scored);
             }
         } catch (RuntimeException | com.fasterxml.jackson.core.JsonProcessingException e) {
@@ -100,8 +100,65 @@ public class WatchListAgent {
             watchList = watchList.subList(0, props.watchListMax());
         }
         store.writeLines(paths.watchListFile(), watchList);
+        persistReasoning(scored, watchList, reasons);
         log.info("Watch list ({} stocks): {}", watchList.size(), watchList);
         return watchList;
+    }
+
+    /**
+     * Parses Claude's {@code {"picks":[...],"reasons":{...}}} response, filling {@code reasons}
+     * (keyed by upper-case symbol). Falls back to a bare ticker array (legacy format). Returns the
+     * picks, or null if neither shape parses.
+     */
+    List<String> parsePicks(String text, Map<String, String> reasons) {
+        String objStr = JsonExtract.object(text);
+        if (objStr != null) {
+            try {
+                Map<String, Object> obj = mapper.readValue(objStr, new TypeReference<>() {});
+                if (obj.get("reasons") instanceof Map<?, ?> rm) {
+                    rm.forEach((k, v) -> reasons.put(String.valueOf(k).toUpperCase(), String.valueOf(v)));
+                }
+                if (obj.get("picks") instanceof List<?> picks) {
+                    return new ArrayList<>(picks.stream().map(p -> String.valueOf(p).toUpperCase()).toList());
+                }
+            } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+                // fall through to array parse
+            }
+        }
+        String arr = JsonExtract.array(text);
+        if (arr != null) {
+            try {
+                List<String> picks = mapper.readValue(arr, new TypeReference<>() {});
+                return new ArrayList<>(picks.stream().map(String::toUpperCase).toList());
+            } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+                // fall through
+            }
+        }
+        return null;
+    }
+
+    /** One candidate row: the quant metrics + whether it was picked + Claude's reason. */
+    static List<Map<String, Object>> buildReasoningCandidates(
+            List<Map<String, Object>> scored, List<String> watchList, Map<String, String> reasons) {
+        var picked = new java.util.HashSet<>(watchList);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> s : scored) {
+            String sym = String.valueOf(s.get("symbol")).toUpperCase();
+            Map<String, Object> c = new LinkedHashMap<>(s);
+            c.put("symbol", sym);
+            c.put("picked", picked.contains(sym));
+            c.put("reason", reasons.getOrDefault(sym, ""));
+            out.add(c);
+        }
+        return out;
+    }
+
+    private void persistReasoning(List<Map<String, Object>> scored, List<String> watchList,
+                                  Map<String, String> reasons) {
+        Map<String, Object> doc = new LinkedHashMap<>();
+        doc.put("picks", watchList);
+        doc.put("candidates", buildReasoningCandidates(scored, watchList, reasons));
+        store.writeJson(paths.watchListReasoningFile(), doc);
     }
 
     private List<String> fallback(List<Map<String, Object>> scored) {

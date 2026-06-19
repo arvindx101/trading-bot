@@ -70,6 +70,7 @@ public class BotPaths {
     // ── Daily artifacts (regenerated each day → data/<today ET>/) ──
     public Path dailyTradeableFile() { return dailyDir().resolve("daily_tradeable.txt"); }
     public Path watchListFile()      { return dailyDir().resolve("watch_list.txt"); }
+    public Path watchListReasoningFile() { return dailyDir().resolve("watch_list_reasoning.json"); }
     public Path researchReportFile() { return dailyDir().resolve("research_report.json"); }
     public Path dailyClosedFile()    { return dailyDir().resolve("daily_closed.json"); }
     public Path vixRegimeFile()      { return dailyDir().resolve("vix_regime.json"); }
