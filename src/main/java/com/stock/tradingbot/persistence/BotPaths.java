@@ -66,6 +66,7 @@ public class BotPaths {
     public Path indicatorPerformanceLog()  { return dataDir.resolve("indicator_performance_log.md"); }
     public Path openPositionsFile()        { return dataDir.resolve("open_positions.json"); }
     public Path tradingParamsFile()        { return dataDir.resolve("trading_params.json"); }
+    public Path accountSnapshotFile()      { return dataDir.resolve("account_snapshot.json"); }
 
     // ── Daily artifacts (regenerated each day → data/<today ET>/) ──
     public Path dailyTradeableFile() { return dailyDir().resolve("daily_tradeable.txt"); }

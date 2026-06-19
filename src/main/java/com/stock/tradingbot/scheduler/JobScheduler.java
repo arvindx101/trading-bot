@@ -9,6 +9,7 @@ import com.stock.tradingbot.config.AppProperties;
 import com.stock.tradingbot.core.AlpacaClient;
 import com.stock.tradingbot.core.model.Position;
 import com.stock.tradingbot.market.MarketCalendar;
+import com.stock.tradingbot.market.SettlementLedger;
 import com.stock.tradingbot.market.VixRegime;
 import com.stock.tradingbot.market.VolatilityScreener;
 import com.stock.tradingbot.ops.Watchdog;
@@ -18,7 +19,9 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -47,13 +50,14 @@ public class JobScheduler {
     private final PositionRepository positions;
     private final AlpacaClient alpaca;
     private final MarketCalendar marketCalendar;
+    private final SettlementLedger ledger;
     private final Watchdog watchdog;
 
     public JobScheduler(AppProperties props, BotPaths paths, StateStore store,
                         VolatilityScreener screener, VixRegime vixRegime, WatchListAgent watchList,
                         ResearchAgent research, TradingAgent trading, LearningAgent learning,
                         PositionRepository positions, AlpacaClient alpaca, MarketCalendar marketCalendar,
-                        Watchdog watchdog) {
+                        SettlementLedger ledger, Watchdog watchdog) {
         this.props = props;
         this.paths = paths;
         this.store = store;
@@ -66,6 +70,7 @@ public class JobScheduler {
         this.positions = positions;
         this.alpaca = alpaca;
         this.marketCalendar = marketCalendar;
+        this.ledger = ledger;
         this.watchdog = watchdog;
     }
 
@@ -179,6 +184,7 @@ public class JobScheduler {
                         fmt(p.avgEntryPrice()), fmt(p.marketValue()), fmt(p.unrealizedPl()),
                         fmt(p.unrealizedPlpc() * 100));
             }
+            writeAccountSnapshot(now, acct.cash(), acct.buyingPower(), acct.portfolioValue(), dayPnl, unrealized, n);
         } catch (RuntimeException e) {
             log.info("♥ HEARTBEAT {} ET | open: {} (account snapshot unavailable: {})", now, n, e.getMessage());
         }
@@ -187,6 +193,33 @@ public class JobScheduler {
 
     private static String fmt(double v) {
         return String.format(java.util.Locale.US, "%.2f", v);
+    }
+
+    private static double round2(double v) {
+        return Math.round(v * 100.0) / 100.0;
+    }
+
+    /** Writes data/account_snapshot.json so the (read-only) dashboard can show live cash/buying
+     *  power without calling Alpaca or parsing the debug log. settled/unsettled apply in cash mode. */
+    private void writeAccountSnapshot(String time, double cash, double buyingPower, double equity,
+                                      double dayPnl, double unrealized, int open) {
+        Map<String, Object> snap = new LinkedHashMap<>();
+        snap.put("time", time);
+        snap.put("equity", round2(equity));
+        snap.put("day_pnl", round2(dayPnl));
+        snap.put("unrealized", round2(unrealized));
+        snap.put("cash", round2(cash));                 // settled cash
+        snap.put("buying_power", round2(buyingPower));   // available to trade (incl. margin / unsettled)
+        snap.put("open_positions", open);
+        boolean cashMode = "cash".equalsIgnoreCase(props.accountMode());
+        snap.put("account_mode", props.accountMode());
+        snap.put("settled_cash", cashMode ? round2(ledger.settled()) : null);
+        snap.put("unsettled_cash", cashMode ? round2(ledger.unsettled()) : null);
+        try {
+            store.writeJson(paths.accountSnapshotFile(), snap);
+        } catch (RuntimeException e) {
+            log.warn("Could not write account snapshot: {}", e.getMessage());
+        }
     }
 
     List<String> researchWatchList() {

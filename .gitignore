@@ -44,3 +44,6 @@ backtest_equity.json
 # Dashboard runtime symlinks (created by scripts/dashboard.sh)
 web/data
 web/trading_bot.log
+
+# Heartbeat account snapshot (runtime)
+account_snapshot.json

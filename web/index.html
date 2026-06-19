@@ -93,12 +93,16 @@
   </nav>
   <main>
     <section id="overview" class="active">
-      <h2>P&amp;L &amp; Today's Activity</h2>
-      <p class="lead">Live account snapshot from the bot's most recent heartbeat (written every 30 min while it runs), plus today's trades from the journal.</p>
+      <h2>P&amp;L, Cash &amp; Trades</h2>
+      <p class="lead">Account snapshot (equity, cash, buying power incl. unsettled) from the bot's latest heartbeat, all-time totals, a per-stock breakdown, and every trade with buy/sell price and cost.</p>
       <div class="cards" id="pnlCards"></div>
       <div class="note" id="pnlNote"></div>
-      <h3>Today's trades</h3>
-      <div id="todayTrades"></div>
+      <h3>Totals (all-time)</h3>
+      <div class="cards" id="totalCards"></div>
+      <h3 style="margin-top:18px">Per stock</h3>
+      <div id="perStock"></div>
+      <h3 style="margin-top:18px">All trades <span class="small" id="tradeCount"></span></h3>
+      <div id="allTrades"></div>
     </section>
 
     <section id="decisions">
@@ -197,51 +201,78 @@ document.querySelectorAll('#nav a').forEach(a=>a.onclick=()=>{
 });
 
 // ─────────────────────────── P&L / today ───────────────────────────
+function parseHeartbeat(log){
+  const lines=log.split('\n');
+  for(let i=lines.length-1;i>=0;i--){
+    const m=lines[i].match(/HEARTBEAT (\S+) ET \| open: (\d+) \| equity \$([\-\d.]+) \| day P&L \$([\-\d.]+) \| unrealized \$([\-\d.]+)/);
+    if(m) return {time:m[1],open:+m[2],equity:+m[3],dayPnl:+m[4],unreal:+m[5]};
+  }
+  return null;
+}
 async function loadOverview(){
-  // latest heartbeat from the INFO log
-  let hb=null, hbPositions=[];
-  try{
-    const log = await getText('trading_bot.log');
-    const lines = log.split('\n');
-    for(let i=lines.length-1;i>=0;i--){
-      const m=lines[i].match(/HEARTBEAT (\S+) ET \| open: (\d+) \| equity \$([\-\d.]+) \| day P&L \$([\-\d.]+) \| unrealized \$([\-\d.]+)/);
-      if(m){ hb={time:m[1],open:+m[2],equity:+m[3],dayPnl:+m[4],unreal:+m[5]};
-        // collect following indented position lines
-        for(let j=i+1;j<lines.length;j++){
-          const p=lines[j].match(/^\s+(\w+) (\d+)x @ \$([\d.]+) \| mkt \$([\d.]+) \| uP&L \$([\-\d.]+) \(([\-\d.]+)%\)/);
-          if(p) hbPositions.push({sym:p[1],qty:p[2],avg:p[3],mkt:p[4],upnl:+p[5],pct:+p[6]});
-          else if(lines[j].includes('HEARTBEAT')||lines[j].trim()==='') break;
-        }
-        break; }
-    }
-  }catch(e){}
+  let snap=null; try{ snap=await getJSON('data/account_snapshot.json'); }catch(e){}
+  let journal=[]; try{ journal=await getJSON('data/trade_journal.json'); }catch(e){}
 
-  const C=$('pnlCards'); C.innerHTML='';
-  if(hb){
-    const dpClass=cls(hb.dayPnl), dpPct = hb.equity? hb.dayPnl/(hb.equity-hb.dayPnl)*100 : 0;
-    C.innerHTML=`
-      <div class="card"><div class="k">Equity</div><div class="v">$${num(hb.equity)}</div></div>
-      <div class="card"><div class="k">Day P&L</div><div class="v ${dpClass}">${hb.dayPnl>=0?'+':''}$${num(hb.dayPnl)}</div><div class="small ${dpClass}">${sign(dpPct)}%</div></div>
-      <div class="card"><div class="k">Unrealized</div><div class="v ${cls(hb.unreal)}">${hb.unreal>=0?'+':''}$${num(hb.unreal)}</div></div>
-      <div class="card"><div class="k">Open positions</div><div class="v">${hb.open}</div></div>`;
-    $('pnlNote').textContent = `Last heartbeat: ${hb.time} ET. Day P&L is equity vs. yesterday's close — it includes unrealized P&L of open positions.`;
+  // ── account / cash cards ──
+  const C=$('pnlCards');
+  if(snap){
+    const cashMode = snap.account_mode==='cash';
+    let h=`
+      <div class="card"><div class="k">Equity</div><div class="v">$${num(snap.equity)}</div></div>
+      <div class="card"><div class="k">Day P&L</div><div class="v ${cls(snap.day_pnl)}">${snap.day_pnl>=0?'+':''}$${num(snap.day_pnl)}</div></div>
+      <div class="card"><div class="k">Available to trade</div><div class="v">$${num(snap.buying_power)}</div><div class="small">buying power${cashMode?'':' (incl. margin / unsettled)'}</div></div>
+      <div class="card"><div class="k">${cashMode?'Settled cash':'Cash'}</div><div class="v">$${num(cashMode?snap.settled_cash:snap.cash)}</div></div>`;
+    if(cashMode) h+=`<div class="card"><div class="k">Unsettled cash</div><div class="v neu">$${num(snap.unsettled_cash)}</div><div class="small">settles T+1, not yet usable</div></div>`;
+    h+=`<div class="card"><div class="k">Unrealized</div><div class="v ${cls(snap.unrealized)}">${snap.unrealized>=0?'+':''}$${num(snap.unrealized)}</div></div>
+        <div class="card"><div class="k">Open positions</div><div class="v">${snap.open_positions}</div></div>`;
+    C.innerHTML=h;
+    $('pnlNote').textContent=`Snapshot from the ${snap.time} ET heartbeat. "Available to trade" = buying power${cashMode?' (settled + unsettled tracked by the cash ledger)':' — on a margin account this already includes leverage and unsettled proceeds'}.`;
   } else {
-    C.innerHTML='<div class="err">No heartbeat found in the log yet (the bot writes one every 30 min while running).</div>';
-    $('pnlNote').textContent='';
+    let hb=null; try{ hb=parseHeartbeat(await getText('trading_bot.log')); }catch(e){}
+    if(hb){
+      C.innerHTML=`
+        <div class="card"><div class="k">Equity</div><div class="v">$${num(hb.equity)}</div></div>
+        <div class="card"><div class="k">Day P&L</div><div class="v ${cls(hb.dayPnl)}">${hb.dayPnl>=0?'+':''}$${num(hb.dayPnl)}</div></div>
+        <div class="card"><div class="k">Unrealized</div><div class="v ${cls(hb.unreal)}">${hb.unreal>=0?'+':''}$${num(hb.unreal)}</div></div>
+        <div class="card"><div class="k">Open positions</div><div class="v">${hb.open}</div></div>`;
+      $('pnlNote').textContent=`From the ${hb.time} ET heartbeat log. Cash/buying-power appears once the bot writes account_snapshot.json (next heartbeat, ≤30 min after start).`;
+    } else { C.innerHTML='<div class="err">No account data yet (the bot writes a snapshot every 30 min while running).</div>'; $('pnlNote').textContent=''; }
   }
 
-  // today's journal trades
-  const day=etDate();
-  let journal=[]; try{ journal=await getJSON('data/trade_journal.json'); }catch(e){}
-  const today=journal.filter(t=>String(t.timestamp||'').startsWith(day));
-  const rows=today.map(t=>{
-    if(t.type==='BUY') return `<tr><td>${t.timestamp.slice(11,19)}</td><td><b>BUY</b></td><td>${t.symbol}</td><td>${num(t.price)}</td><td>${t.qty}</td><td>—</td><td class="small">${(t.claude_reasoning||'').slice(0,60)}</td></tr>`;
-    const pc=cls(t.pnl_dollar);
-    return `<tr><td>${(t.timestamp||'').slice(11,19)}</td><td>CLOSE</td><td>${t.symbol}</td><td>${num(t.exit_price)}</td><td>${t.qty}</td><td class="${pc}">${sign(t.pnl_dollar)} (${sign(t.pnl_pct)}%)</td><td class="small">${t.close_reason||''}</td></tr>`;
+  // ── totals (all-time) ──
+  const buys=journal.filter(t=>t.type==='BUY'), closes=journal.filter(t=>t.type==='CLOSE');
+  const realized=closes.reduce((a,t)=>a+(+t.pnl_dollar||0),0);
+  const deployed=buys.reduce((a,t)=>a+(+t.price||0)*(+t.qty||0),0);
+  const proceeds=closes.reduce((a,t)=>a+(+t.exit_price||0)*(+t.qty||0),0);
+  $('totalCards').innerHTML=`
+    <div class="card"><div class="k">Realized P&L</div><div class="v ${cls(realized)}">${realized>=0?'+':''}$${num(realized)}</div><div class="small">${closes.length} closed trades</div></div>
+    <div class="card"><div class="k">Total bought (cost)</div><div class="v">$${num(deployed)}</div><div class="small">${buys.length} buys</div></div>
+    <div class="card"><div class="k">Total sold (proceeds)</div><div class="v">$${num(proceeds)}</div></div>`;
+
+  // ── per stock ──
+  const by={};
+  for(const t of journal){ const s=t.symbol; if(!s) continue;
+    const o=by[s]||(by[s]={bq:0,bc:0,sq:0,sp:0,r:0});
+    if(t.type==='BUY'){ o.bq+=+t.qty||0; o.bc+=(+t.price||0)*(+t.qty||0); }
+    else if(t.type==='CLOSE'){ o.sq+=+t.qty||0; o.sp+=(+t.exit_price||0)*(+t.qty||0); o.r+=+t.pnl_dollar||0; } }
+  const psRows=Object.entries(by).sort((a,b)=>b[1].r-a[1].r).map(([s,o])=>{
+    const avgB=o.bq?o.bc/o.bq:0, avgS=o.sq?o.sp/o.sq:0, open=o.bq-o.sq;
+    return `<tr><td><b>${s}</b></td><td>${num(o.bq,0)}</td><td>$${num(avgB)}</td><td>$${num(o.bc)}</td><td>${o.sq?num(o.sq,0):'—'}</td><td>${o.sq?'$'+num(avgS):'—'}</td><td class="${cls(o.r)}">${o.sq?sign(o.r):'—'}</td><td>${open>0?'<b>'+num(open,0)+' open</b>':'—'}</td></tr>`;
   }).join('');
-  $('todayTrades').innerHTML = today.length
-    ? `<table><tr><th>Time</th><th>Type</th><th>Symbol</th><th>Price</th><th>Qty</th><th>P&L</th><th>Detail</th></tr>${rows}</table>`
-    : `<div class="note">No trades recorded in the journal for ${day} yet. (Realized P&L comes from CLOSE records; the live figure above is the source of truth for the day.)</div>`;
+  $('perStock').innerHTML=Object.keys(by).length
+    ? `<table><tr><th>Symbol</th><th>Bought</th><th>Avg buy</th><th>Cost</th><th>Sold</th><th>Avg sell</th><th>Realized P&L</th><th>Open</th></tr>${psRows}</table>`
+    : '<div class="note">No trades yet.</div>';
+
+  // ── all trades (newest first) ──
+  $('tradeCount').textContent='('+journal.length+')';
+  const rows=[...journal].reverse().map(t=>{
+    const when=(t.timestamp||'').slice(0,16).replace('T',' ');
+    if(t.type==='BUY') return `<tr><td>${when}</td><td><b class="pos">BUY</b></td><td>${t.symbol}</td><td>${num(t.qty,0)}</td><td>$${num(t.price)}</td><td>$${num((+t.price||0)*(+t.qty||0))}</td><td>—</td><td class="small">${(t.claude_reasoning||'').slice(0,50)}</td></tr>`;
+    return `<tr><td>${when}</td><td><b class="neg">SELL</b></td><td>${t.symbol}</td><td>${num(t.qty,0)}</td><td>$${num(t.exit_price)}</td><td>$${num((+t.exit_price||0)*(+t.qty||0))}</td><td class="${cls(t.pnl_dollar)}">${sign(t.pnl_dollar)} (${sign(t.pnl_pct)}%)</td><td class="small">${t.close_reason||''}</td></tr>`;
+  }).join('');
+  $('allTrades').innerHTML=journal.length
+    ? `<table><tr><th>Time</th><th>Side</th><th>Symbol</th><th>Qty</th><th>Price</th><th>Cost / Proceeds</th><th>P&L</th><th>Detail</th></tr>${rows}</table>`
+    : '<div class="note">No trades in the journal.</div>';
 }
 
 // ─────────────────────────── positions ───────────────────────────
