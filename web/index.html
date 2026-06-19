@@ -83,6 +83,7 @@
   <nav id="nav">
     <a data-s="overview" class="active">P&amp;L / Today</a>
     <a data-s="decisions">Why it Traded</a>
+    <a data-s="notpicked">Why Not Bought</a>
     <a data-s="positions">Open Positions</a>
     <a data-s="lessons">Lessons Learned</a>
     <a data-s="params">Parameters</a>
@@ -106,6 +107,13 @@
       <div style="margin-bottom:14px">Session: <select id="decSelect" style="background:var(--panel2);color:var(--txt);border:1px solid var(--line);padding:6px 10px;border-radius:6px"></select></div>
       <div id="decSummary"></div>
       <div id="decCards"></div>
+    </section>
+
+    <section id="notpicked">
+      <h2>Why a Stock Wasn't Bought <span class="small" id="npDate"></span></h2>
+      <p class="lead">Every symbol in the universe and <b>where it dropped out of the funnel</b>: screened out by the volatility/liquidity ranker, not chosen for Claude's focus list, or on the watch list but not bought — with the specific reason (Claude's HOLD rationale, a failed entry filter, or no signal). Parsed from the bot's decision log; covers sessions still in the current log.</p>
+      <div style="margin-bottom:14px">Session: <select id="npSelect" style="background:var(--panel2);color:var(--txt);border:1px solid var(--line);padding:6px 10px;border-radius:6px"></select></div>
+      <div id="npCards"></div>
     </section>
 
     <section id="positions">
@@ -486,10 +494,86 @@ async function renderDecisions(date){
   }).join('');
 }
 
+// ─────────────────────────── why NOT bought ───────────────────────────
+let LOG_EVENTS={};   // {date: {SYM: {bought,closed,bracket,held,skip,holdReason,composite,rsi}}}
+function parseLog(log){
+  LOG_EVENTS={};
+  const get=(d,s)=>{ (LOG_EVENTS[d]=LOG_EVENTS[d]||{}); return (LOG_EVENTS[d][s]=LOG_EVENTS[d][s]||{}); };
+  for(const line of log.split('\n')){
+    const d=line.slice(0,10);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+    let m;
+    if(m=line.match(/BUY \d+x (\w+)/)) get(d,m[1]).bought=true;
+    else if(m=line.match(/HOLD (\w+): composite=([\-\d.]+), RSI=([\d.]+) \| (.*)$/)){
+      const e=get(d,m[1]); e.held=true; e.composite=+m[2]; e.rsi=+m[3]; e.holdReason=m[4].trim();
+    }
+    else if(m=line.match(/BRACKET-MANAGED (\w+): composite=([\-\d.]+)/)){ const e=get(d,m[1]); e.bracket=true; e.composite=+m[2]; }
+    else if(m=line.match(/SKIP (\w+) — (.*)$/)){ get(d,m[1]).skip=m[2].trim(); }
+    else if(m=line.match(/CLOSE (\w+):/)) get(d,m[1]).closed=true;
+  }
+}
+async function loadNotPicked(){
+  let log=''; try{ log=await getText('trading_bot.log'); }catch(e){}
+  parseLog(log);
+  const dates=Object.keys(LOG_EVENTS).filter(d=>Object.values(LOG_EVENTS[d]).some(e=>e.bought||e.held||e.bracket||e.skip)).sort().reverse();
+  const sel=$('npSelect');
+  sel.innerHTML=dates.map(d=>`<option value="${d}">${d}</option>`).join('')||'<option>no sessions in current log</option>';
+  sel.onchange=()=>renderNotPicked(sel.value);
+  if(dates.length) renderNotPicked(dates[0]);
+  else $('npCards').innerHTML='<div class="note">No decision activity in the current log (older sessions roll into .gz archives).</div>';
+}
+async function renderNotPicked(date){
+  $('npDate').textContent='— '+date;
+  const day=await fetchDay(date);
+  let universe=[]; try{ universe=(await getText('data/tickers.txt')).split('\n').map(s=>s.trim().toUpperCase()).filter(Boolean); }catch(e){}
+  const ev=LOG_EVENTS[date]||{};
+  const watch=day.watch, tradeable=day.tradeable;
+
+  // 1) Watch list, not bought → detailed reason
+  const notBought=watch.filter(s=>!(ev[s]&&ev[s].bought));
+  const reasonCard=s=>{
+    const e=ev[s]||{}, r=day.research[s];
+    let tag,tagCls,why;
+    if(e.bracket){ tag='Already holding';tagCls='neu';why='The bot already had an open position in this name, so it was managed by its bracket order rather than re-evaluated for a new buy.'; }
+    else if(e.held){ tag='Claude chose HOLD';tagCls='neu';why=`🤖 ${e.holdReason||'(no reasoning)'}`; }
+    else if(e.skip){ tag='Filtered out';tagCls='off';why=`Entry filter blocked it: <b>${e.skip}</b>`; }
+    else { tag='No signal';tagCls='neu';why=`Composite score stayed at/below the threshold (≈15) every cycle, so it was never sent to Claude for a buy decision — no clear enough setup.`; }
+    const reads=(e.composite!=null||e.rsi!=null)?`<span class="small">composite ${e.composite!=null?sign(e.composite):'—'}${e.rsi!=null?' · RSI '+num(e.rsi,1):''}</span>`:'';
+    const res=r?`<div style="margin-top:6px" class="small">Research: <b class="${r.sentiment_score>0?'pos':r.sentiment_score<0?'neg':''}">${r.sentiment_label} (${r.sentiment_score>0?'+':''}${r.sentiment_score})</b>${r.key_catalyst?' · 📈 '+r.key_catalyst:''}${r.risk_flag?' · ⚠️ '+r.risk_flag:''}</div>`:'';
+    return `<details class="param">
+      <summary style="cursor:pointer;display:flex;align-items:center;gap:12px">
+        <span class="name" style="font-size:15px">${s}</span>
+        <span class="pill ${tagCls==='off'?'off':''}" style="${tagCls==='neu'?'background:var(--panel2);color:var(--amber)':''}">${tag}</span>
+        <span style="margin-left:auto">${reads}</span></summary>
+      <div style="margin-top:8px">${why}</div>${res}</details>`;
+  };
+
+  // 2) screened (tradeable) but not on the watch list
+  const screenedNotFocused=tradeable.filter(s=>!watch.includes(s));
+  // 3) in the universe but not screened in
+  const notScreened=universe.filter(s=>!tradeable.includes(s)&&!watch.includes(s));
+  const bought=watch.filter(s=>ev[s]&&ev[s].bought);
+
+  $('npCards').innerHTML=`
+    ${bought.length?`<div class="note">✅ Bought this session (see <b>Why it Traded</b>): ${bought.map(s=>`<span class="tk">${s}</span>`).join(' ')}</div>`:''}
+
+    <h3>On the watch list but not bought <span class="small">(${notBought.length})</span></h3>
+    <p class="small" style="margin-top:-6px">Claude focused on these, but each was held, filtered, or never showed a clear enough signal.</p>
+    ${notBought.length?notBought.map(reasonCard).join(''):'<div class="note">Every watch-list stock was bought.</div>'}
+
+    <h3 style="margin-top:22px">Screened but not chosen for Claude's focus list <span class="small">(${screenedNotFocused.length})</span></h3>
+    <p class="small" style="margin-top:-6px">These ranked into the day's tradeable set, but Claude did not include them in the ~15-name watch list (the per-stock exclusion reason isn't persisted).</p>
+    <div>${screenedNotFocused.length?screenedNotFocused.map(s=>`<span class="tk">${s}</span>`).join(''):'<span class="small">—</span>'}</div>
+
+    <h3 style="margin-top:22px">Not screened in <span class="small">(${notScreened.length})</span></h3>
+    <p class="small" style="margin-top:-6px">In the universe (<code>tickers.txt</code>) but ranked below the cut by the volatility/liquidity screener, or filtered (e.g. price &gt; max-stock-price).</p>
+    <div>${notScreened.length?notScreened.map(s=>`<span class="tk">${s}</span>`).join(''):'<span class="small">—</span>'}</div>`;
+}
+
 // ─────────────────────────── load all ───────────────────────────
 async function loadAll(){
   $('updated').textContent='updated '+new Date().toLocaleTimeString();
-  await Promise.allSettled([loadOverview(),loadDecisions(),loadPositions(),loadLessons(),loadParams(),loadWeights(),loadTickers()]);
+  await Promise.allSettled([loadOverview(),loadDecisions(),loadNotPicked(),loadPositions(),loadLessons(),loadParams(),loadWeights(),loadTickers()]);
   loadConfig();
 }
 loadAll();
