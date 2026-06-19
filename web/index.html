@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Trading Bot Dashboard</title>
+<style>
+  :root{
+    --bg:#0e1116; --panel:#161b22; --panel2:#1c2230; --line:#2a323d;
+    --txt:#e6edf3; --muted:#9aa7b4; --accent:#4f9cff; --green:#3fb950; --red:#f85149;
+    --amber:#d29922;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.5 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+    background:var(--bg);color:var(--txt)}
+  a{color:var(--accent)}
+  header{padding:14px 22px;border-bottom:1px solid var(--line);display:flex;
+    align-items:center;gap:16px;position:sticky;top:0;background:var(--bg);z-index:10}
+  header h1{font-size:17px;margin:0;font-weight:600}
+  header .sub{color:var(--muted);font-size:12px}
+  header button{margin-left:auto;background:var(--accent);border:0;color:#fff;
+    padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px}
+  .layout{display:flex;min-height:calc(100vh - 52px)}
+  nav{width:200px;border-right:1px solid var(--line);padding:14px 0;flex-shrink:0}
+  nav a{display:block;padding:9px 22px;color:var(--muted);text-decoration:none;font-size:13px;
+    border-left:3px solid transparent;cursor:pointer}
+  nav a:hover{color:var(--txt);background:var(--panel)}
+  nav a.active{color:var(--txt);border-left-color:var(--accent);background:var(--panel)}
+  main{flex:1;padding:24px 30px;max-width:1100px}
+  section{display:none;animation:fade .2s}
+  section.active{display:block}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+  h2{font-size:20px;margin:0 0 4px}
+  .lead{color:var(--muted);margin:0 0 20px;max-width:760px}
+  .cards{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:22px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:16px 18px;min-width:150px;flex:1}
+  .card .k{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.5px}
+  .card .v{font-size:24px;font-weight:600;margin-top:6px}
+  .pos{color:var(--green)} .neg{color:var(--red)} .neu{color:var(--muted)}
+  table{width:100%;border-collapse:collapse;margin:10px 0 20px;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+  tr:hover td{background:var(--panel)}
+  .param{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:14px 18px;margin-bottom:12px}
+  .param .top{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+  .param .name{font-weight:600;font-size:15px}
+  .param .val{font-family:ui-monospace,Menlo,monospace;background:var(--panel2);
+    padding:2px 9px;border-radius:5px;color:var(--accent);font-size:13px}
+  .param .range{color:var(--muted);font-size:12px;margin-left:auto}
+  .param .desc{margin:8px 0 0;color:#cdd9e5}
+  .param .tune{margin:8px 0 0;font-size:13px;color:var(--muted)}
+  .param .tune b{color:var(--txt)}
+  .bar{height:10px;background:var(--panel2);border-radius:5px;overflow:hidden;margin-top:6px}
+  .bar>i{display:block;height:100%;background:linear-gradient(90deg,#4f9cff,#3fb950)}
+  .md{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 22px}
+  .md h1{font-size:18px;border-bottom:1px solid var(--line);padding-bottom:6px}
+  .md h2{font-size:16px;margin-top:18px} .md h3{font-size:14px;color:var(--accent)}
+  .md ul{padding-left:20px} .md li{margin:3px 0} .md code{background:var(--panel2);
+    padding:1px 5px;border-radius:4px;font-size:12px}
+  .md blockquote{border-left:3px solid var(--amber);margin:8px 0;padding:4px 14px;
+    color:var(--muted);background:var(--panel2)}
+  .md hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+  .note{background:var(--panel2);border:1px solid var(--line);border-radius:8px;
+    padding:10px 14px;color:var(--muted);font-size:12.5px;margin:6px 0 18px}
+  .pill{display:inline-block;padding:2px 9px;border-radius:20px;font-size:11px;font-weight:600}
+  .pill.on{background:rgba(63,185,80,.15);color:var(--green)}
+  .pill.off{background:rgba(248,81,73,.15);color:var(--red)}
+  .tk{display:inline-block;background:var(--panel2);border:1px solid var(--line);
+    padding:4px 10px;border-radius:6px;margin:3px;font-family:ui-monospace,monospace;font-size:13px}
+  .err{color:var(--amber);font-size:13px}
+  .small{font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>📊 Trading Bot Dashboard</h1>
+  <span class="sub" id="updated">loading…</span>
+  <button onclick="loadAll()">↻ Refresh</button>
+</header>
+<div class="layout">
+  <nav id="nav">
+    <a data-s="overview" class="active">P&amp;L / Today</a>
+    <a data-s="positions">Open Positions</a>
+    <a data-s="lessons">Lessons Learned</a>
+    <a data-s="params">Parameters</a>
+    <a data-s="weights">Indicator Weights</a>
+    <a data-s="config">System Config</a>
+    <a data-s="tickers">Tickers</a>
+  </nav>
+  <main>
+    <section id="overview" class="active">
+      <h2>P&amp;L &amp; Today's Activity</h2>
+      <p class="lead">Live account snapshot from the bot's most recent heartbeat (written every 30 min while it runs), plus today's trades from the journal.</p>
+      <div class="cards" id="pnlCards"></div>
+      <div class="note" id="pnlNote"></div>
+      <h3>Today's trades</h3>
+      <div id="todayTrades"></div>
+    </section>
+
+    <section id="positions">
+      <h2>Open Positions</h2>
+      <p class="lead">Positions the bot currently tracks (<code>data/open_positions.json</code>). Unrealized P&amp;L needs a live price — see the heartbeat lines under P&amp;L / Today.</p>
+      <div id="posTable"></div>
+    </section>
+
+    <section id="lessons">
+      <h2>Lessons Learned</h2>
+      <p class="lead">The strategy memory the bot carries day-to-day (steers Claude's decisions), and the audit log of what the learning loop changed.</p>
+      <h3>Strategy memory <span class="small">(data/strategy_memory.md)</span></h3>
+      <div class="md" id="strategyMd"></div>
+      <h3 style="margin-top:22px">Performance / learning log <span class="small">(latest entries)</span></h3>
+      <div class="md" id="perfMd"></div>
+    </section>
+
+    <section id="params">
+      <h2>Trading Parameters <span class="small" id="paramsUpdated"></span></h2>
+      <p class="lead">These are tuned by the learning loop and saved to <code>data/trading_params.json</code>. Each card shows the current value, valid range, what it does, and how raising/lowering it changes behavior — so you can tune by hand if you want.</p>
+      <div id="paramCards"></div>
+    </section>
+
+    <section id="weights">
+      <h2>Indicator Weights</h2>
+      <p class="lead">How much each indicator contributes to the <b>composite score</b> (−100…+100) that decides whether a stock is a buy candidate. Weights sum to 100 and are tuned daily. Raising a weight makes the score lean more on that signal.</p>
+      <div id="weightCards"></div>
+    </section>
+
+    <section id="config">
+      <h2>System Configuration</h2>
+      <p class="lead">Core settings from <code>src/main/resources/application.yml</code> (prefix <code>bot</code>). These are not auto-tuned — edit the YAML and restart to change them. Values shown are the configured defaults.</p>
+      <div id="configCards"></div>
+    </section>
+
+    <section id="tickers">
+      <h2>Ticker Universe</h2>
+      <p class="lead">The list of symbols the bot is allowed to consider (<code>data/tickers.txt</code>). Read the guide below before editing — the right universe matters more than most parameters.</p>
+      <div id="tickerGuide"></div>
+      <h3>Current universe (<span id="tkCount">?</span> symbols)</h3>
+      <div id="tickerList"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+// ─────────────────────────── helpers ───────────────────────────
+const $ = id => document.getElementById(id);
+const etDate = (d=new Date()) => new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(d); // YYYY-MM-DD
+const num = (v,dp=2) => (v==null||isNaN(v))?'—':Number(v).toLocaleString('en-US',{minimumFractionDigits:dp,maximumFractionDigits:dp});
+const cls = v => v>0?'pos':v<0?'neg':'neu';
+const sign = v => (v>0?'+':'')+num(v);
+
+async function getJSON(path){ const r=await fetch(path+'?t='+Date.now()); if(!r.ok) throw new Error(r.status); return r.json(); }
+async function getText(path){ const r=await fetch(path+'?t='+Date.now()); if(!r.ok) throw new Error(r.status); return r.text(); }
+
+// minimal markdown → html (headers, bold, code, lists, blockquote, hr)
+function md(src){
+  const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const inline=s=>esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`(.+?)`/g,'<code>$1</code>');
+  const out=[]; let inList=false;
+  const closeList=()=>{ if(inList){out.push('</ul>');inList=false;} };
+  for(let raw of src.split('\n')){
+    const line=raw.replace(/\r$/,'');
+    if(/^\s*---\s*$/.test(line)){closeList();out.push('<hr>');continue;}
+    let m;
+    if(m=line.match(/^(#{1,4})\s+(.*)/)){closeList();const n=m[1].length;out.push(`<h${n}>${inline(m[2])}</h${n}>`);continue;}
+    if(m=line.match(/^\s*[-*]\s+(.*)/)){if(!inList){out.push('<ul>');inList=true;}out.push(`<li>${inline(m[1])}</li>`);continue;}
+    if(m=line.match(/^\s*>\s?(.*)/)){closeList();out.push(`<blockquote>${inline(m[1])}</blockquote>`);continue;}
+    if(line.trim()===''){closeList();continue;}
+    closeList();out.push(`<p>${inline(line)}</p>`);
+  }
+  closeList(); return out.join('\n');
+}
+
+// ─────────────────────────── nav ───────────────────────────
+document.querySelectorAll('#nav a').forEach(a=>a.onclick=()=>{
+  document.querySelectorAll('#nav a').forEach(x=>x.classList.remove('active'));
+  document.querySelectorAll('section').forEach(x=>x.classList.remove('active'));
+  a.classList.add('active'); $(a.dataset.s).classList.add('active');
+});
+
+// ─────────────────────────── P&L / today ───────────────────────────
+async function loadOverview(){
+  // latest heartbeat from the INFO log
+  let hb=null, hbPositions=[];
+  try{
+    const log = await getText('trading_bot.log');
+    const lines = log.split('\n');
+    for(let i=lines.length-1;i>=0;i--){
+      const m=lines[i].match(/HEARTBEAT (\S+) ET \| open: (\d+) \| equity \$([\-\d.]+) \| day P&L \$([\-\d.]+) \| unrealized \$([\-\d.]+)/);
+      if(m){ hb={time:m[1],open:+m[2],equity:+m[3],dayPnl:+m[4],unreal:+m[5]};
+        // collect following indented position lines
+        for(let j=i+1;j<lines.length;j++){
+          const p=lines[j].match(/^\s+(\w+) (\d+)x @ \$([\d.]+) \| mkt \$([\d.]+) \| uP&L \$([\-\d.]+) \(([\-\d.]+)%\)/);
+          if(p) hbPositions.push({sym:p[1],qty:p[2],avg:p[3],mkt:p[4],upnl:+p[5],pct:+p[6]});
+          else if(lines[j].includes('HEARTBEAT')||lines[j].trim()==='') break;
+        }
+        break; }
+    }
+  }catch(e){}
+
+  const C=$('pnlCards'); C.innerHTML='';
+  if(hb){
+    const dpClass=cls(hb.dayPnl), dpPct = hb.equity? hb.dayPnl/(hb.equity-hb.dayPnl)*100 : 0;
+    C.innerHTML=`
+      <div class="card"><div class="k">Equity</div><div class="v">$${num(hb.equity)}</div></div>
+      <div class="card"><div class="k">Day P&L</div><div class="v ${dpClass}">${hb.dayPnl>=0?'+':''}$${num(hb.dayPnl)}</div><div class="small ${dpClass}">${sign(dpPct)}%</div></div>
+      <div class="card"><div class="k">Unrealized</div><div class="v ${cls(hb.unreal)}">${hb.unreal>=0?'+':''}$${num(hb.unreal)}</div></div>
+      <div class="card"><div class="k">Open positions</div><div class="v">${hb.open}</div></div>`;
+    $('pnlNote').textContent = `Last heartbeat: ${hb.time} ET. Day P&L is equity vs. yesterday's close — it includes unrealized P&L of open positions.`;
+  } else {
+    C.innerHTML='<div class="err">No heartbeat found in the log yet (the bot writes one every 30 min while running).</div>';
+    $('pnlNote').textContent='';
+  }
+
+  // today's journal trades
+  const day=etDate();
+  let journal=[]; try{ journal=await getJSON('data/trade_journal.json'); }catch(e){}
+  const today=journal.filter(t=>String(t.timestamp||'').startsWith(day));
+  const rows=today.map(t=>{
+    if(t.type==='BUY') return `<tr><td>${t.timestamp.slice(11,19)}</td><td><b>BUY</b></td><td>${t.symbol}</td><td>${num(t.price)}</td><td>${t.qty}</td><td>—</td><td class="small">${(t.claude_reasoning||'').slice(0,60)}</td></tr>`;
+    const pc=cls(t.pnl_dollar);
+    return `<tr><td>${(t.timestamp||'').slice(11,19)}</td><td>CLOSE</td><td>${t.symbol}</td><td>${num(t.exit_price)}</td><td>${t.qty}</td><td class="${pc}">${sign(t.pnl_dollar)} (${sign(t.pnl_pct)}%)</td><td class="small">${t.close_reason||''}</td></tr>`;
+  }).join('');
+  $('todayTrades').innerHTML = today.length
+    ? `<table><tr><th>Time</th><th>Type</th><th>Symbol</th><th>Price</th><th>Qty</th><th>P&L</th><th>Detail</th></tr>${rows}</table>`
+    : `<div class="note">No trades recorded in the journal for ${day} yet. (Realized P&L comes from CLOSE records; the live figure above is the source of truth for the day.)</div>`;
+}
+
+// ─────────────────────────── positions ───────────────────────────
+async function loadPositions(){
+  let pos={}; try{ pos=await getJSON('data/open_positions.json'); }catch(e){}
+  const keys=Object.keys(pos);
+  if(!keys.length){ $('posTable').innerHTML='<div class="note">Flat — no open positions tracked.</div>'; return; }
+  const rows=keys.map(k=>{const p=pos[k];return `<tr><td><b>${k}</b></td><td>${num(p.qty,0)}</td><td>$${num(p.entry_price)}</td>
+    <td>$${num(p.stop_loss_price)} (${num(p.stop_loss_pct,1)}%)</td><td>$${num(p.take_profit_price)} (${num(p.take_profit_pct,1)}%)</td>
+    <td>${num(p.entry_composite_score,1)}</td><td>${(p.funding_type||'').replace('_',' ')}</td>
+    <td class="small">${(p.entry_time||'').slice(0,16).replace('T',' ')}</td></tr>`;}).join('');
+  $('posTable').innerHTML=`<table><tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Stop</th><th>Target</th><th>Composite</th><th>Funding</th><th>Entered</th></tr>${rows}</table>`;
+}
+
+// ─────────────────────────── lessons ───────────────────────────
+async function loadLessons(){
+  try{ $('strategyMd').innerHTML=md(await getText('data/strategy_memory.md')); }
+  catch(e){ $('strategyMd').innerHTML='<div class="err">strategy_memory.md not found.</div>'; }
+  try{
+    const full=await getText('data/indicator_performance_log.md');
+    // show last ~3 dated sections to keep it readable
+    const parts=full.split(/\n(?=## )/); const tail=parts.slice(-4).join('\n');
+    $('perfMd').innerHTML=md(tail);
+  }catch(e){ $('perfMd').innerHTML='<div class="err">indicator_performance_log.md not found.</div>'; }
+}
+
+// ─────────────────────────── parameters (tuning guide) ───────────────────────────
+const PARAM_DOC={
+  entry_start_hour:{range:'9–11 (ET hour)',desc:'Earliest hour the bot will OPEN new positions. The first 30 min after the 9:30 open is gappy and noisy.',
+    tune:'<b>Raise</b> (e.g. 10→11) to skip more morning chop and trade only once a trend forms. <b>Lower</b> for more opportunities but more whipsaw.'},
+  entry_end_hour:{range:'13–15 (ET hour)',desc:'Latest hour for NEW entries. After this no new positions open; existing ones are still managed and everything is flattened at 3:55 PM.',
+    tune:'<b>Lower</b> (e.g. 15→14) so late entries have time to work before the close — late-day entries that immediately stop out were a repeated loss source. <b>Raise</b> for more entries.'},
+  rsi_buy_max:{range:'30–80',desc:'Maximum RSI allowed at entry in the NORMAL regime. RSI>70 is "overbought" — buying there means chasing strength.',
+    tune:'<b>Lower</b> (e.g. 75→65) = stricter, fewer but higher-quality entries (avoid buying tops). <b>Raise</b> = allow momentum chasing (more entries, more reversal risk).'},
+  rsi_buy_max_high_vol:{range:'25–65',desc:'Same RSI gate but used in the HIGH_VOL regime, where overbought reversals are sharper, so it should be stricter than the normal gate.',
+    tune:'Keep it below <code>rsi_buy_max</code>. Lower it further to trade only deep pullbacks when volatility is high.'},
+  vwap_slope_min:{range:'−1.0 to 0.0',desc:'Minimum VWAP slope (intraday trend direction) to allow a long. 0 = flat; negative allows mild downtrends.',
+    tune:'<b>Raise toward 0.0</b> to require an uptrend and skip downtrending names (fewer, cleaner entries). <b>Lower</b> to allow entries in choppy/sideways tape.'},
+  high_vol_position_mult:{range:'0.25–0.75',desc:'Position-size multiplier applied in HIGH_VOL / CRISIS regimes. 0.5 = half normal size.',
+    tune:'<b>Lower</b> to de-risk harder when volatility spikes. <b>Raise</b> to keep more size (more reward and more risk in turbulent markets).'},
+  stop_loss_pct:{range:'1.0–6.0 (%)',desc:'Stop-loss distance below entry, set as the bracket order\'s stop leg.',
+    tune:'<b>Tighter</b> (lower) = smaller individual losses but more stop-outs on normal noise. <b>Wider</b> = fewer stop-outs but bigger losses when wrong.'},
+  take_profit_pct:{range:'2.0–12.0 (%)',desc:'Take-profit distance above entry, set as the bracket order\'s limit leg.',
+    tune:'<b>Lower</b> = bank gains sooner → higher win rate, smaller wins. <b>Higher</b> = let winners run → lower win rate, bigger wins. Pair with <code>stop_loss_pct</code> for your target reward:risk.'}
+};
+async function loadParams(){
+  let p={}; try{ p=await getJSON('data/trading_params.json'); }catch(e){}
+  $('paramsUpdated').textContent = p.last_updated?`(last tuned ${p.last_updated})`:'';
+  const order=Object.keys(PARAM_DOC);
+  $('paramCards').innerHTML=order.map(k=>{
+    const d=PARAM_DOC[k]; const v=p[k];
+    return `<div class="param"><div class="top"><span class="name">${k}</span>
+      <span class="val">${v??'—'}</span><span class="range">range ${d.range}</span></div>
+      <p class="desc">${d.desc}</p><p class="tune">🎚 ${d.tune}</p></div>`;
+  }).join('');
+}
+
+// ─────────────────────────── indicator weights ───────────────────────────
+const IND_DOC={
+  'VWAP':'Price vs. the volume-weighted average price — the intraday "fair value" anchor. Above VWAP = bulls in control.',
+  'RSI':'Momentum oscillator (0–100). Measures overbought (>70) / oversold (<30) and momentum strength.',
+  'EMA 9/21 Crossover':'Short (9) vs. medium (21) exponential moving average — fast trend direction.',
+  'MACD':'Trend + momentum from moving-average convergence/divergence. Histogram > 0 = bullish momentum.',
+  'Bollinger Bands':'Where price sits inside its volatility envelope — stretch toward the upper/lower band.',
+  'VWAP StdDev Bands':'VWAP slope and standard-deviation bands — trend strength and overextension vs. VWAP.',
+  'Stochastic Oscillator':'Fast momentum oscillator (%K vs %D) — turns and overbought/oversold extremes.',
+  'ATR':'Average True Range = volatility. Used for risk-based position SIZING, not direction (≈0 directional weight).',
+  'OBV':'On-Balance Volume — cumulative volume flow; confirms whether volume backs the move.',
+  'RSI Slope':'The direction RSI is moving — rising RSI = building momentum.',
+  'Daily Volume Trend':'Whether today\'s volume is building vs. recent days — conviction behind the move.',
+  'Volume Ratio':'Current volume vs. average — a confirmation multiplier; low volume = weak signal.'
+};
+async function loadWeights(){
+  let w={}; try{ w=await getJSON('data/indicator_weights.json'); }catch(e){}
+  const max=Math.max(...Object.values(w),1);
+  const entries=Object.entries(w).sort((a,b)=>b[1]-a[1]);
+  $('weightCards').innerHTML=entries.map(([k,v])=>`
+    <div class="param"><div class="top"><span class="name">${k}</span><span class="val">${num(v,2)}%</span></div>
+      <div class="bar"><i style="width:${v/max*100}%"></i></div>
+      <p class="desc">${IND_DOC[k]||''}</p>
+      <p class="tune">🎚 <b>Raise</b> this weight to make the composite score (which gates entries) lean more on this signal; <b>lower</b> it to trust it less. Weights renormalize to 100.</p></div>`).join('');
+}
+
+// ─────────────────────────── system config (static, documented) ───────────────────────────
+const CONFIG=[
+  ['account-mode','standard','"standard" (margin day-trading) or "cash" (enables the settlement / good-faith-violation firewall). Alpaca has no real cash accounts, so leave standard; the PDT swing guard handles sub-$25k accounts.'],
+  ['pdt-equity-threshold','25000','Below this equity the account is PDT-restricted (max 3 day trades / 5 business days), so the bot opens overnight SWINGS instead of day trades. At/above it, normal day-trading.'],
+  ['pdt-swing-enabled','true','Master switch for the PDT swing behavior. Turn off only if you accept PDT exposure under $25k.'],
+  ['composite-score-threshold','15','Minimum composite score (−100…100) for a stock to be sent to Claude for a decision. Raise → fewer, stronger candidates (fewer trades, fewer tokens). Lower → more candidates.'],
+  ['max-position-pct','0.05','Cap on a single position as a fraction of the portfolio (5%). Lower to spread risk across more names.'],
+  ['risk-per-trade-pct','0.005','ATR-based sizing target: shares = portfolio × 0.5% ÷ ATR-per-share, capped by max-position-pct. Raise for bigger positions per unit of volatility.'],
+  ['max-daily-loss-pct','0.03','Daily-loss circuit breaker. If the day\'s P&L falls below −3%, no new entries for the rest of the day.'],
+  ['max-stock-price','300','Skip tickers priced above this — keeps positions affordable and share counts meaningful on a small account.'],
+  ['min-buying-power','500','Won\'t open new positions if buying power drops below this.'],
+  ['claude-batch-size','5','How many stocks are bundled into one Claude decision call (token efficiency).'],
+  ['bracket-reconcile-grace-seconds','90','How long after an entry before the monitor will treat a missing position as a real bracket fill — prevents the phantom-fill bug where a not-yet-filled entry looked closed.'],
+  ['learning-min-trades','25','The learning loop waits until this many clean trades have accumulated before changing weights/params — stops it from chasing single-day noise.'],
+  ['learning-lookback-days','30','Max age of trades pooled into a learning batch.'],
+  ['learning-max-abs-pnl-pct','25','Trades with |P&L%| above this are dropped as bad-tick / anomaly outliers (e.g. a −50% bad print).'],
+  ['learning-max-weight-step','5.0','Hard cap on how far any single indicator weight can move per update.'],
+  ['learning-rate','0.5','Fraction of each proposed weight change actually applied — a slow, stable learner.'],
+  ['learning-weight-decay','0.1','Each update nudges weights 10% back toward equal-weight, preventing any one indicator from ossifying.'],
+  ['learning-grounded-credit','true','Derive weight changes from each indicator\'s actual reading vs. realized P&L (data-driven) instead of the LLM grading its own labels.'],
+  ['learning-auto-revert','true','If a change\'s forward performance regresses beyond the margin, automatically roll back to the prior policy.'],
+  ['learning-revert-margin','0.1','How much worse (avg P&L per trade, in % points) forward performance must be before an auto-revert triggers.']
+];
+function loadConfig(){
+  $('configCards').innerHTML=CONFIG.map(([k,v,d])=>`
+    <div class="param"><div class="top"><span class="name">${k}</span><span class="val">${v}</span></div>
+      <p class="desc">${d}</p></div>`).join('');
+}
+
+// ─────────────────────────── tickers (tuning guide) ───────────────────────────
+async function loadTickers(){
+  $('tickerGuide').innerHTML = md(`
+### What this list is
+The bot never trades a symbol that isn't here. Each morning the flow is: **this universe → volatility/liquidity screener ranks it → top names become the day's *tradeable* list → Claude picks ~10–15 for the *watch list* → research + sentiment → trading cycle decides BUY/HOLD/CLOSE.** So the universe is the funnel's mouth — quality here matters more than most parameters.
+
+### What makes a *good* ticker for this strategy
+- **Liquid.** High average volume and tight spreads. Thin names give bad fills and stale/erroneous quotes — those caused the false "−7% in 30s" stop-outs. Prefer large/mid-caps and high-volume ETFs.
+- **Priced under \`max-stock-price\` (currently $300).** Above that the bot skips it, and on a small account high-priced names give tiny, lumpy share counts.
+- **Enough intraday range (ATR).** The strategy needs movement to hit a ~5% target; ultra-low-volatility names rarely trigger.
+- **Clean, news-driven.** Names with real catalysts and clear trends suit the momentum + sentiment logic.
+
+### What to avoid
+- **Penny / micro-cap / illiquid** names — bad fills, gappy quotes, manipulation.
+- **Anything you wouldn't want a bot to trade unattended** (earnings-day lottery tickets, low-float squeezes).
+- Keeping the list **too long** — the screener only forwards the top of it; aim for a focused set (the bot reads up to ~50).
+
+### How to tune it
+Edit **\`data/tickers.txt\`** — one symbol per line, uppercase. Add liquid names you want considered; remove anything that's been giving bad fills or that you don't want traded. No restart needed: the screener re-reads the file each morning at 8:45 ET. Changes take effect the next session.`);
+
+  let txt=''; try{ txt=await getText('data/tickers.txt'); }catch(e){}
+  const syms=txt.split('\n').map(s=>s.trim()).filter(Boolean);
+  $('tkCount').textContent=syms.length;
+  $('tickerList').innerHTML = syms.length? syms.map(s=>`<span class="tk">${s}</span>`).join('')
+    : '<div class="err">tickers.txt not found.</div>';
+}
+
+// ─────────────────────────── load all ───────────────────────────
+async function loadAll(){
+  $('updated').textContent='updated '+new Date().toLocaleTimeString();
+  await Promise.allSettled([loadOverview(),loadPositions(),loadLessons(),loadParams(),loadWeights(),loadTickers()]);
+  loadConfig();
+}
+loadAll();
+</script>
+</body>
+</html>

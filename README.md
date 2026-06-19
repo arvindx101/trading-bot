@@ -227,6 +227,23 @@ disk never grows unbounded: `trading_bot.log` keeps 30 days / 200 MB, the verbos
 `trading_bot_debug.log` keeps 7 days / 500 MB. The active file keeps its name (so `tail -f` and
 `start.sh` are unaffected); rolled files get a `.<date>.<n>.log.gz` suffix.
 
+### Dashboard (read-only web view)
+
+A self-contained dashboard reads the bot's `data/` files + the heartbeat log and renders the
+day's P&L, open positions, lessons learned (strategy memory + learning log), and a **tuning
+guide** for every parameter, indicator weight, system setting, and the ticker universe — each
+with a plain-English "what it does / how to tune it" explanation.
+
+```bash
+./scripts/dashboard.sh            # serves http://127.0.0.1:8080/  (Ctrl-C to stop)
+./scripts/dashboard.sh 9000       # custom port
+```
+
+It's **read-only and does not touch the running bot** — it only reads files. It binds to
+`127.0.0.1` and serves only `web/` (with `data/` + the INFO log symlinked in), so `.env`, `src/`,
+and `target/` are never exposed. The page is plain static HTML/JS (no build step); refresh to
+re-read the latest files.
+
 ### Testing & backtesting
 
 ```bash

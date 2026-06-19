@@ -40,3 +40,7 @@ backtest_equity.json
 .claude/
 .idea/
 .DS_Store
+
+# Dashboard runtime symlinks (created by scripts/dashboard.sh)
+web/data
+web/trading_bot.log
