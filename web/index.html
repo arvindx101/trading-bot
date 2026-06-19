@@ -97,7 +97,9 @@
       <p class="lead">Account snapshot (equity, cash, buying power incl. unsettled) from the bot's latest heartbeat, all-time totals, a per-stock breakdown, and every trade with buy/sell price and cost.</p>
       <div class="cards" id="pnlCards"></div>
       <div class="note" id="pnlNote"></div>
-      <h3>Totals (all-time)</h3>
+      <h3>Open positions — live prices <span class="small" id="mktState"></span></h3>
+      <div id="livePos"></div>
+      <h3 style="margin-top:18px">Totals (all-time)</h3>
       <div class="cards" id="totalCards"></div>
       <h3 style="margin-top:18px">Per stock</h3>
       <div id="perStock"></div>
@@ -209,6 +211,23 @@ function parseHeartbeat(log){
   }
   return null;
 }
+function renderLivePositions(snap){
+  const el=$('livePos'), st=$('mktState');
+  if(!snap||!Array.isArray(snap.positions)||!snap.positions.length){ el.innerHTML='<div class="note">No open positions.</div>'; st.textContent=''; return; }
+  const open=snap.market_open;
+  st.innerHTML=open ? '<span class="pill on">market open · live</span>'
+    : '<span class="pill" style="background:var(--panel2);color:var(--amber)">market closed · current = last close, latest = most recent / after-hours quote</span>';
+  const rows=snap.positions.map(p=>{
+    const ah=(p.latest_price!=null&&p.current_price!=null)?p.latest_price-p.current_price:0;
+    return `<tr><td><b>${p.symbol}</b></td><td>${num(p.qty,0)}</td><td>$${num(p.avg_entry)}</td>
+      <td>$${num(p.current_price)}</td>
+      <td>$${num(p.latest_price)}${(!open&&Math.abs(ah)>=0.01)?` <span class="small ${cls(ah)}">${sign(ah)}</span>`:''}</td>
+      <td>$${num(p.market_value)}</td>
+      <td class="${cls(p.unrealized_pl)}">${sign(p.unrealized_pl)} (${sign(p.unrealized_plpc)}%)</td></tr>`;
+  }).join('');
+  el.innerHTML=`<table><tr><th>Symbol</th><th>Qty</th><th>Avg entry</th><th>Current</th><th>Latest / AH</th><th>Mkt value</th><th>Unrealized P&L</th></tr>${rows}</table>
+    <div class="small" style="margin-top:4px">Updated ${snap.time} ET. "Current" is Alpaca's mark (last close when shut); "Latest / AH" is the most recent quote, including extended hours where the data feed provides it.</div>`;
+}
 async function loadOverview(){
   let snap=null; try{ snap=await getJSON('data/account_snapshot.json'); }catch(e){}
   let journal=[]; try{ journal=await getJSON('data/trade_journal.json'); }catch(e){}
@@ -238,6 +257,9 @@ async function loadOverview(){
       $('pnlNote').textContent=`From the ${hb.time} ET heartbeat log. Cash/buying-power appears once the bot writes account_snapshot.json (next heartbeat, ≤30 min after start).`;
     } else { C.innerHTML='<div class="err">No account data yet (the bot writes a snapshot every 30 min while running).</div>'; $('pnlNote').textContent=''; }
   }
+
+  // ── open positions with live prices ──
+  renderLivePositions(snap);
 
   // ── totals (all-time) ──
   const buys=journal.filter(t=>t.type==='BUY'), closes=journal.filter(t=>t.type==='CLOSE');
@@ -278,13 +300,19 @@ async function loadOverview(){
 // ─────────────────────────── positions ───────────────────────────
 async function loadPositions(){
   let pos={}; try{ pos=await getJSON('data/open_positions.json'); }catch(e){}
+  let snap=null; try{ snap=await getJSON('data/account_snapshot.json'); }catch(e){}
+  const live={}; if(snap&&Array.isArray(snap.positions)) snap.positions.forEach(p=>live[p.symbol]=p);
   const keys=Object.keys(pos);
   if(!keys.length){ $('posTable').innerHTML='<div class="note">Flat — no open positions tracked.</div>'; return; }
-  const rows=keys.map(k=>{const p=pos[k];return `<tr><td><b>${k}</b></td><td>${num(p.qty,0)}</td><td>$${num(p.entry_price)}</td>
+  const mkt = snap&&snap.market_open===false ? ' <span class="small" style="color:var(--amber)">(market closed — current/latest = last close & most-recent quote)</span>' : '';
+  const rows=keys.map(k=>{const p=pos[k], lp=live[k]||{};
+    return `<tr><td><b>${k}</b></td><td>${num(p.qty,0)}</td><td>$${num(p.entry_price)}</td>
+    <td>${lp.current_price!=null?'$'+num(lp.current_price):'—'}</td>
+    <td>${lp.latest_price!=null?'$'+num(lp.latest_price):'—'}</td>
+    <td class="${cls(lp.unrealized_pl)}">${lp.unrealized_pl!=null?sign(lp.unrealized_pl)+' ('+sign(lp.unrealized_plpc)+'%)':'—'}</td>
     <td>$${num(p.stop_loss_price)} (${num(p.stop_loss_pct,1)}%)</td><td>$${num(p.take_profit_price)} (${num(p.take_profit_pct,1)}%)</td>
-    <td>${num(p.entry_composite_score,1)}</td><td>${(p.funding_type||'').replace('_',' ')}</td>
     <td class="small">${(p.entry_time||'').slice(0,16).replace('T',' ')}</td></tr>`;}).join('');
-  $('posTable').innerHTML=`<table><tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Stop</th><th>Target</th><th>Composite</th><th>Funding</th><th>Entered</th></tr>${rows}</table>`;
+  $('posTable').innerHTML=`<table><tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Current</th><th>Latest/AH</th><th>Unrealized</th><th>Stop</th><th>Target</th><th>Entered</th></tr>${rows}</table>${mkt}`;
 }
 
 // ─────────────────────────── lessons ───────────────────────────

@@ -19,6 +19,7 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -179,12 +180,29 @@ public class JobScheduler {
             double unrealized = live.stream().mapToDouble(Position::unrealizedPl).sum();
             log.info("♥ HEARTBEAT {} ET | open: {} | equity ${} | day P&L ${} | unrealized ${}",
                     now, n, fmt(acct.portfolioValue()), fmt(dayPnl), fmt(unrealized));
+            ZonedDateTime zNow = ZonedDateTime.now(ET);
+            boolean marketOpen = marketCalendar.isTradingDay(zNow.toLocalDate()) && withinTradingWindow(zNow);
+            List<Map<String, Object>> posList = new ArrayList<>();
             for (Position p : live) {
                 log.info("    {} {}x @ ${} | mkt ${} | uP&L ${} ({}%)", p.symbol(), (long) p.qty(),
                         fmt(p.avgEntryPrice()), fmt(p.marketValue()), fmt(p.unrealizedPl()),
                         fmt(p.unrealizedPlpc() * 100));
+                Map<String, Object> pm = new LinkedHashMap<>();
+                pm.put("symbol", p.symbol());
+                pm.put("qty", (long) p.qty());
+                pm.put("avg_entry", round2(p.avgEntryPrice()));
+                pm.put("current_price", round2(p.currentPrice()));   // Alpaca mark (last close when shut)
+                pm.put("market_value", round2(p.marketValue()));
+                pm.put("unrealized_pl", round2(p.unrealizedPl()));
+                pm.put("unrealized_plpc", round2(p.unrealizedPlpc() * 100));
+                double latest;                                       // freshest quote (incl. extended hrs)
+                try { latest = alpaca.getLatestPrice(p.symbol()); }
+                catch (RuntimeException ex) { latest = p.currentPrice(); }
+                pm.put("latest_price", round2(latest));
+                posList.add(pm);
             }
-            writeAccountSnapshot(now, acct.cash(), acct.buyingPower(), acct.portfolioValue(), dayPnl, unrealized, n);
+            writeAccountSnapshot(now, acct.cash(), acct.buyingPower(), acct.portfolioValue(),
+                    dayPnl, unrealized, n, marketOpen, posList);
         } catch (RuntimeException e) {
             log.info("♥ HEARTBEAT {} ET | open: {} (account snapshot unavailable: {})", now, n, e.getMessage());
         }
@@ -202,9 +220,11 @@ public class JobScheduler {
     /** Writes data/account_snapshot.json so the (read-only) dashboard can show live cash/buying
      *  power without calling Alpaca or parsing the debug log. settled/unsettled apply in cash mode. */
     private void writeAccountSnapshot(String time, double cash, double buyingPower, double equity,
-                                      double dayPnl, double unrealized, int open) {
+                                      double dayPnl, double unrealized, int open,
+                                      boolean marketOpen, List<Map<String, Object>> positions) {
         Map<String, Object> snap = new LinkedHashMap<>();
         snap.put("time", time);
+        snap.put("market_open", marketOpen);
         snap.put("equity", round2(equity));
         snap.put("day_pnl", round2(dayPnl));
         snap.put("unrealized", round2(unrealized));
@@ -215,6 +235,7 @@ public class JobScheduler {
         snap.put("account_mode", props.accountMode());
         snap.put("settled_cash", cashMode ? round2(ledger.settled()) : null);
         snap.put("unsettled_cash", cashMode ? round2(ledger.unsettled()) : null);
+        snap.put("positions", positions);   // per-position current/latest price + unrealized P&L
         try {
             store.writeJson(paths.accountSnapshotFile(), snap);
         } catch (RuntimeException e) {
