@@ -6,6 +6,7 @@ import com.stock.tradingbot.agents.TradingAgent;
 import com.stock.tradingbot.config.AppProperties;
 import com.stock.tradingbot.core.AlpacaClient;
 import com.stock.tradingbot.core.model.Position;
+import com.stock.tradingbot.market.MarketCalendar;
 import com.stock.tradingbot.ops.SingleInstanceLock;
 import com.stock.tradingbot.ops.Watchdog;
 import com.stock.tradingbot.persistence.BotPaths;
@@ -47,12 +48,14 @@ public class StartupRunner implements ApplicationRunner {
     private final TradeJournal journal;
     private final TradingAgent trading;
     private final JobScheduler jobs;
+    private final MarketCalendar marketCalendar;
     private final SingleInstanceLock lock;
     private final Watchdog watchdog;
 
     public StartupRunner(AppProperties props, BotPaths paths, AlpacaClient alpaca,
                          PositionRepository positions, TradeJournal journal, TradingAgent trading,
-                         JobScheduler jobs, SingleInstanceLock lock, Watchdog watchdog) {
+                         JobScheduler jobs, MarketCalendar marketCalendar, SingleInstanceLock lock,
+                         Watchdog watchdog) {
         this.props = props;
         this.paths = paths;
         this.alpaca = alpaca;
@@ -60,6 +63,7 @@ public class StartupRunner implements ApplicationRunner {
         this.journal = journal;
         this.trading = trading;
         this.jobs = jobs;
+        this.marketCalendar = marketCalendar;
         this.lock = lock;
         this.watchdog = watchdog;
     }
@@ -162,12 +166,22 @@ public class StartupRunner implements ApplicationRunner {
             log.info("RECONCILE: {} position(s) active{}.", local.size(),
                     changed ? " (state updated)" : " — in sync");
 
-            // 3. Starting after 3:55 PM ET with open positions → force-close now.
+            // 3. Open positions found at startup. Only force-close if the market is actually open
+            //    now — after-hours/holiday market orders can't fill (they expire and would record
+            //    fictitious closes while the positions stay open). Otherwise keep them in local
+            //    state; the next session's monitor + 3:55 PM force-close will flatten them.
             ZonedDateTime z = ZonedDateTime.now(ET);
-            boolean pastForceClose = z.getHour() > 15 || (z.getHour() == 15 && z.getMinute() >= 55);
-            if (pastForceClose && !local.isEmpty()) {
-                log.warn("RECONCILE: after 3:55 PM with {} open — force-closing now.", local.size());
-                trading.forceCloseAll();
+            boolean marketOpenNow =
+                    marketCalendar.isTradingDay(z.toLocalDate()) && JobScheduler.withinTradingWindow(z);
+            if (!local.isEmpty()) {
+                boolean pastForceClose = z.getHour() > 15 || (z.getHour() == 15 && z.getMinute() >= 55);
+                if (pastForceClose && marketOpenNow) {
+                    log.warn("RECONCILE: after 3:55 PM with {} open — force-closing now.", local.size());
+                    trading.forceCloseAll();
+                } else if (!marketOpenNow) {
+                    log.warn("RECONCILE: {} position(s) open but market is closed — keeping them; "
+                            + "they'll be flattened at the next session's 3:55 PM force-close.", local.size());
+                }
             }
         } catch (RuntimeException e) {
             log.error("RECONCILE: Failed — {} (check Alpaca dashboard manually)", e.toString());
