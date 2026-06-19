@@ -205,9 +205,17 @@ public class JobScheduler {
                 pm.put("market_value", round2(p.marketValue()));
                 pm.put("unrealized_pl", round2(p.unrealizedPl()));
                 pm.put("unrealized_plpc", round2(p.unrealizedPlpc() * 100));
-                double latest;                                       // freshest quote (incl. extended hrs)
-                try { latest = alpaca.getLatestPrice(p.symbol()); }
-                catch (RuntimeException ex) { latest = p.currentPrice(); }
+                // Freshest quote (incl. extended hrs). The free IEX feed can return junk after
+                // hours (e.g. RY $86 vs a $201 mark) — reject a quote that deviates >25% from the
+                // Alpaca mark and fall back to it, so the snapshot never stores a bad tick.
+                double mark = p.currentPrice();
+                double latest = mark;
+                try {
+                    double q = alpaca.getLatestPrice(p.symbol());
+                    if (q > 0 && mark > 0 && Math.abs(q - mark) / mark <= 0.25) {
+                        latest = q;
+                    }
+                } catch (RuntimeException ex) { /* keep mark */ }
                 pm.put("latest_price", round2(latest));
                 posList.add(pm);
             }
